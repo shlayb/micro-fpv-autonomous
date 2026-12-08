@@ -1,0 +1,50 @@
+{
+  "crash_rate": 1.0,
+  "domain_randomization_enabled": true,
+  "episodes": 5,
+  "gate_collision_rate": 0.2,
+  "is_sim_to_real_clean": true,
+  "landed_rate": 0.0,
+  "max_roll_pitch_rate_deg_s": 505.57359708496114,
+  "mean_action_jerk": 1.2756136958101219,
+  "mean_completion_time_s": 1.6200000000000003,
+  "mean_episode_length": 32.4,
+  "mean_gates_passed": 0.4,
+  "mean_laps_completed": 0.0,
+  "mean_reward": -98.33351706875392,
+  "mean_reward_components": {
+    "action_smoothness": -1.237085808907681,
+    "altitude_corridor": 0.03145771780081161,
+    "crash_penalty": -1.8518518518518519,
+    "descent_control": 0.0,
+    "finish_zone": 0.0,
+    "gate_pass_bonus": 1.1764109732514443,
+    "landing_bonus": 0.0,
+    "progress": 0.30091058463636616,
+    "rate_penalty": -0.7783010065853548,
+    "stick_effort": -0.46184030904584805,
+    "tilt_penalty": -0.06740374213692298,
+    "time_penalty": -0.3,
+    "upright_attitude": 0.0889749585118302,
+    "yaw_alignment": 0.0637433896125798
+  },
+  "observation_mode": "gate_detector_240p",
+  "observation_stage": "stage3_visual_fpv",
+  "rms_roll_pitch_rate_deg_s": 133.46660561501082,
+  "seeds": [
+    2000,
+    2001,
+    2002,
+    2003,
+    2004
+  ],
+  "std_reward": 122.72157048741882,
+  "success_rate": 0.0,
+  "target_laps": 1,
+  "termination_counts": {
+    "gate_collision": 1,
+    "inverted_flip": 3,
+    "takeoff_timeout": 1
+  },
+  "video_path": null
+}

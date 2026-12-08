@@ -268,6 +268,16 @@ class Panda3DRenderer:
         if self.is_enabled and self._engine is not None:
             self._engine.renderFrame()
 
+    def update_gate_poses(self, gates: tuple[Any, ...]) -> None:
+        """Synchronize 3D Panda3D gate node poses `(center_xy, heading_deg)` with physics specs."""
+        if not self.is_enabled or self._arena_np is None:
+            return
+        for g in gates:
+            np_gate = self._arena_np.find(f"**/{g.name}")
+            if not np_gate.isEmpty():
+                np_gate.setPos(float(g.center_xy[0]), float(g.center_xy[1]), 0.0)
+                np_gate.setH(float(g.heading_deg))
+
     def close(self) -> None:
         """Release Panda3D offscreen buffers and scene-graph resources cleanly."""
         if self._closed:

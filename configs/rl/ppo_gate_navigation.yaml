@@ -1,7 +1,9 @@
-# Stage 2/3 PPO Configuration — Racing Gate Navigation (Phase 7)
-# Source: PROMPT_AND_PRD.md (v0.2-draft), Sections 20 & 22
+# Stage 2 PPO Configuration — Privileged Racing Gate Navigation Scaffold (Phase 7)
+# Source: PROMPT_AND_PRD.md (v0.2-draft), Sections 20.3 & 22
+# NOTE: Development/curriculum scaffold ONLY (is_sim_to_real_clean = false);
+# camera-only zero-GT autonomy uses configs/rl/ppo_gate_detector_240p.yaml (Stage 3).
 
-experiment_name: "ppo_gate_navigation_champion"
+experiment_name: "ppo_stage2_gate_privileged_champion"
 algorithm: "PPO"
 vehicle_config: "configs/vehicles/air65_champion.yaml"
 controller_config: "configs/controller/air65_champion.yaml"
@@ -20,9 +22,17 @@ action_space:
 
 ppo_hyperparameters:
   learning_rate: 3.0e-4
-  n_steps: 2048
-  batch_size: 64
+  lr_end: 2.0e-5
+  n_steps: 1024
+  batch_size: 128
   n_epochs: 10
   gamma: 0.99
   gae_lambda: 0.95
   clip_range: 0.2
+  ent_coef: 0.003
+  max_grad_norm: 0.5
+  log_std_init: -0.9
+  net_arch: [128, 128]
+  activation: "tanh"
+  use_vec_normalize: true
+  init_throttle_bias_to_hover: true

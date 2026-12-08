@@ -37,7 +37,7 @@ class GateObstacleSpec:
     gate_bottom_height_m: float = 0.3
     leg_radius_m: float = 0.045
     # Unit XY direction vector defining forward passage through the gate opening.
-    # None defaults to (+Y rotated by heading_deg: (-sin(h), cos(h))).
+    # None defaults to clockwise compass heading from +Y North: (sin(h), cos(h)).
     pass_dir_xy: tuple[float, float] | None = None
 
     def __post_init__(self) -> None:
@@ -64,7 +64,7 @@ class GateObstacleSpec:
             if norm > 1e-9:
                 return (nx / norm, ny / norm)
         rad = math.radians(float(self.heading_deg))
-        return (-math.sin(rad), math.cos(rad))
+        return (math.sin(rad), math.cos(rad))
 
 
 # Default 4-gate clockwise symmetric closed racing loop matching `scene.build_engineering_arena`

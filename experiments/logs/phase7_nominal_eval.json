@@ -1,0 +1,50 @@
+{
+  "crash_rate": 0.8,
+  "domain_randomization_enabled": false,
+  "episodes": 5,
+  "gate_collision_rate": 0.6,
+  "is_sim_to_real_clean": true,
+  "landed_rate": 0.2,
+  "max_roll_pitch_rate_deg_s": 405.9300954258244,
+  "mean_action_jerk": 1.2164977474327365,
+  "mean_completion_time_s": 2.1,
+  "mean_episode_length": 42.0,
+  "mean_gates_passed": 1.4,
+  "mean_laps_completed": 0.2,
+  "mean_reward": 103.64285370001241,
+  "mean_reward_components": {
+    "action_smoothness": -0.9718465917343472,
+    "altitude_corridor": 0.0440033091868677,
+    "crash_penalty": -1.1428571428571428,
+    "descent_control": -0.03074865326348356,
+    "finish_zone": 0.0,
+    "gate_pass_bonus": 3.1684678389658596,
+    "landing_bonus": 0.625183905593061,
+    "progress": 1.5987328715354245,
+    "rate_penalty": -0.40618484757804135,
+    "stick_effort": -0.3397086456600997,
+    "tilt_penalty": -0.016213764859811106,
+    "time_penalty": -0.2902380952380952,
+    "upright_attitude": 0.1426242100085715,
+    "yaw_alignment": 0.08647259875867441
+  },
+  "observation_mode": "gate_detector_240p",
+  "observation_stage": "stage3_visual_fpv",
+  "rms_roll_pitch_rate_deg_s": 104.01916524713633,
+  "seeds": [
+    2000,
+    2001,
+    2002,
+    2003,
+    2004
+  ],
+  "std_reward": 244.1064604245415,
+  "success_rate": 0.2,
+  "target_laps": 1,
+  "termination_counts": {
+    "gate_collision": 3,
+    "ground_crash": 1,
+    "soft_landing": 1
+  },
+  "video_path": "experiments\\videos\\phase7_gate_race_eval.mp4"
+}

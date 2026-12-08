@@ -1,0 +1,102 @@
+# Phase 7 Provenance-Audited Domain Randomization Profile — BETAFPV Air65 II Champion
+# Every range cites its documented uncertainty / operating envelope or explicit placeholder sensitivity.
+
+enabled: true
+
+ranges:
+  mass_delta_g:
+    low: -0.34
+    high: 0.10
+    unit: "g"
+    provenance_category: "documented_vendor_uncertainty"
+    source_ref: "configs/vehicles/air65_champion.yaml:mass.fc_solder_free_g & fc_solder_required_g"
+    notes: "Matrix 1S 5IN1 II solder-required (3.76 g) vs solder-free (4.1 +- 0.1 g) around 24.8 g AUW."
+
+  initial_battery_soc:
+    low: 0.65
+    high: 1.00
+    unit: "soc_fraction"
+    provenance_category: "documented_vendor_operating_range"
+    source_ref: "configs/vehicles/air65_champion.yaml:battery.storage_voltage_v..max_voltage_v"
+    notes: "LAVA II 1S 320 mAh LiHV operational flight charge envelope (3.85 V..4.35 V)."
+
+  inertia_scale:
+    low: 0.88
+    high: 1.12
+    unit: "multiplier"
+    provenance_category: "estimated_placeholder_sensitivity"
+    source_ref: "PROMPT_AND_PRD.md:Section 17.6 & Section 39"
+    notes: "+-12% sensitivity around provisional component-wise inertia estimate pending pendulum test."
+
+  cg_offset_xy_m:
+    low: -0.0012
+    high: 0.0012
+    unit: "m"
+    provenance_category: "estimated_placeholder_sensitivity"
+    source_ref: "PROMPT_AND_PRD.md:Section 17.6 & Section 39"
+    notes: "+-1.2 mm horizontal CG variation from 1S battery tray placement."
+
+  motor_tau_scale:
+    low: 0.85
+    high: 1.15
+    unit: "multiplier"
+    provenance_category: "estimated_placeholder_sensitivity"
+    source_ref: "configs/vehicles/air65_champion.yaml:propulsion.motor.rise_time_s (status=unknown)"
+    notes: "+-15% sensitivity around provisional Level-3 rotor time constants pending optical RPM bench."
+
+  aero_drag_scale:
+    low: 0.85
+    high: 1.15
+    unit: "multiplier"
+    provenance_category: "estimated_placeholder_sensitivity"
+    source_ref: "configs/vehicles/air65_champion.yaml:aerodynamics.linear_drag_coeffs (status=unknown)"
+    notes: "+-15% sensitivity around provisional whoop drag coefficients pending flight-log sys-ID."
+
+  mavlink_latency_ms:
+    low: 0.0
+    high: 12.0
+    unit: "ms"
+    provenance_category: "design_choice_link_impairment"
+    source_ref: "VIRTUAL_FPV_ECOSYSTEM_ADDENDUM.md:Section 5.6 & Section 30"
+
+  video_latency_ms:
+    low: 0.0
+    high: 20.0
+    unit: "ms"
+    provenance_category: "design_choice_link_impairment"
+    source_ref: "VIRTUAL_FPV_ECOSYSTEM_ADDENDUM.md:Section 7 & Section 30"
+
+  rc_latency_ms:
+    low: 0.0
+    high: 6.0
+    unit: "ms"
+    provenance_category: "design_choice_link_impairment"
+    source_ref: "VIRTUAL_FPV_ECOSYSTEM_ADDENDUM.md:Section 11 & Section 30"
+
+  analog_noise_level:
+    low: 0.0
+    high: 0.05
+    unit: "fraction"
+    provenance_category: "design_choice_link_impairment"
+    source_ref: "VIRTUAL_FPV_ECOSYSTEM_ADDENDUM.md:Section 7 & Section 30"
+
+  analog_brightness_variation:
+    low: 0.0
+    high: 0.05
+    unit: "fraction"
+    provenance_category: "design_choice_link_impairment"
+    source_ref: "VIRTUAL_FPV_ECOSYSTEM_ADDENDUM.md:Section 6 & Section 30"
+
+  gate_xy_jitter_m:
+    low: -0.06
+    high: 0.06
+    unit: "m"
+    provenance_category: "design_choice_course_jitter"
+    source_ref: "PROMPT_AND_PRD.md:Phase 7 racing gate robustness"
+
+  gate_heading_jitter_deg:
+    low: -4.0
+    high: 4.0
+    unit: "deg"
+    provenance_category: "design_choice_course_jitter"
+    source_ref: "PROMPT_AND_PRD.md:Phase 7 racing gate robustness"

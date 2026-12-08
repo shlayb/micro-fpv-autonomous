@@ -191,3 +191,49 @@ def test_level3_causal_thrust_monotonicity_and_closed_loop_hover_stability() -> 
         res = sim.step_action(act, duration_s=0.02, armed=True)
         max_omega_deg_s = max(max_omega_deg_s, float(np.max(np.abs(np.rad2deg(res.state.omega_b)))))
     assert max_omega_deg_s < 5.0
+
+
+def test_physics_engine_step_with_wrench_fast_aero_parity() -> None:
+    """Audit Finding #2: PhysicsEngine.step_with_wrench uses fast aero tuple path with exact float64 parity."""
+    from air65sim.physics.dynamics_6dof import compute_state_derivative
+    from air65sim.physics.integrator import PhysicsEngine, rk4_step
+    from air65sim.physics.quaternion import quat_from_euler_xyz
+
+    props = SimulationCore.from_project_configs(
+        PROJECT_ROOT, high_fidelity=True, record_flight_log=False
+    ).props
+    aero = WhoopAerodynamicsModel()
+    engine = PhysicsEngine(props, env_forces=aero, method="rk4")
+
+    st0 = RigidBodyState(
+        position_w=np.array([0.2, -0.3, 0.06], dtype=np.float64),  # inside ground effect!
+        velocity_w=np.array([1.4, -0.8, 0.5], dtype=np.float64),
+        quaternion_wb=quat_from_euler_xyz(0.18, -0.25, 0.72),
+        omega_b=np.array([1.2, -0.9, 2.1], dtype=np.float64),
+        motor_thrust_n=np.array([0.07, 0.07, 0.07, 0.07], dtype=np.float64),
+        time_s=0.0,
+    )
+    f_b = np.array([0.0, 0.0, 0.28], dtype=np.float64)
+    tau_b = np.array([1.2e-4, -8.0e-5, 5.0e-5], dtype=np.float64)
+
+    # Fast scalar path via PhysicsEngine.step_with_wrench
+    st_fast = engine.step_with_wrench(st0, force_b_n=f_b, torque_b_n_m=tau_b, dt_s=0.001)
+
+    # Reference NumPy rk4_step path calling aero.compute_wrench()
+    def rhs_ref(t: float, y: np.ndarray) -> np.ndarray:
+        s = RigidBodyState.from_ode_vector(
+            y, time_s=t, motor_omega_rad_s=st0.motor_omega_rad_s,
+            motor_thrust_n=st0.motor_thrust_n, battery=st0.battery,
+        )
+        ew = aero.compute_wrench(s)
+        return compute_state_derivative(
+            y, props=props, force_b_n=f_b, torque_b_n_m=tau_b,
+            gravity_m_s2=engine.gravity_m_s2,
+            env_force_w_n=ew.force_w_n, env_torque_b_n_m=ew.torque_b_n_m,
+        )
+
+    st_ref = rk4_step(st0, rhs_ref, 0.001)
+    assert np.allclose(st_fast.position_w, st_ref.position_w, atol=1e-14, rtol=1e-13)
+    assert np.allclose(st_fast.velocity_w, st_ref.velocity_w, atol=1e-14, rtol=1e-13)
+    assert np.allclose(st_fast.quaternion_wb, st_ref.quaternion_wb, atol=1e-14, rtol=1e-13)
+    assert np.allclose(st_fast.omega_b, st_ref.omega_b, atol=1e-14, rtol=1e-13)

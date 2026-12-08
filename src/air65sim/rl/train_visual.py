@@ -36,6 +36,7 @@ from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNorm
 from torch import nn
 
 from air65sim.rl.callbacks import RewardComponentsCallback
+from air65sim.rl.domain_randomization import DomainRandomizationConfig
 from air65sim.rl.plotting import plot_training_history, write_metrics_csv
 from air65sim.rl.train import _linear_lr_schedule, format_utc7_timestamp
 from air65sim.rl.visual_env import (
@@ -385,6 +386,7 @@ def train_visual_ppo(
     image_height: int = 240,
     analog_effects: bool = False,
     latency_ms: float = 0.0,
+    domain_randomization: DomainRandomizationConfig | None = None,
     ppo_overrides: dict[str, Any] | None = None,
     enable_tensorboard: bool = True,
     use_subproc: bool | None = None,
@@ -436,6 +438,7 @@ def train_visual_ppo(
         mavlink_latency_ms=latency_ms,
         video_latency_ms=latency_ms,
         rc_latency_ms=0.5 * latency_ms,
+        domain_randomization=domain_randomization or DomainRandomizationConfig(enabled=False),
     )
     # Only raw-pixel end-to-end mode uses MultiInputPolicy + Dict image space
     is_raw_pixel_cnn = active_env_cfg.observation_mode == "telemetry_plus_video"
@@ -765,6 +768,17 @@ def main(argv: list[str] | None = None) -> int:
         help="Simulated transport latency [ms] applied to virtual MAVLink/video links.",
     )
     parser.add_argument(
+        "--domain-rand",
+        action="store_true",
+        help="Enable provenance-audited Phase-7 domain randomization (configs/domain_randomization.yaml).",
+    )
+    parser.add_argument(
+        "--domain-rand-config",
+        type=Path,
+        default=None,
+        help="Optional custom YAML path for Phase-7 domain randomization.",
+    )
+    parser.add_argument(
         "--resume",
         type=Path,
         default=None,
@@ -784,6 +798,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--verbose", type=int, default=1)
     args = parser.parse_args(argv)
 
+    dr_yaml = (
+        args.domain_rand_config
+        if args.domain_rand_config is not None
+        else (args.project_root / "configs" / "domain_randomization.yaml")
+    )
+    dr_cfg = (
+        DomainRandomizationConfig.from_yaml(dr_yaml, enabled=True)
+        if (args.domain_rand and dr_yaml.is_file())
+        else DomainRandomizationConfig(enabled=bool(args.domain_rand))
+    )
+
     train_visual_ppo(
         project_root=args.project_root,
         rl_config_path=args.config,
@@ -800,6 +825,7 @@ def main(argv: list[str] | None = None) -> int:
         image_height=args.height,
         analog_effects=args.analog_effects,
         latency_ms=args.latency_ms,
+        domain_randomization=dr_cfg,
         use_subproc=not args.no_subproc,
         eval_freq=args.eval_freq,
         resume_checkpoint=args.resume,

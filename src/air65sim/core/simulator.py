@@ -179,6 +179,26 @@ class SimulationCore:
             else float(self.config.kq_param.value)
         )
 
+    def apply_rigid_body_properties(self, props: RigidBodyProperties) -> None:
+        """Update rigid-body mass, CG, and inertia tensor cleanly across engine & cached Quad-X arms."""
+        self.props = props
+        self.engine = PhysicsEngine(
+            props,
+            motor_layout=self.motor_layout,
+            kq_param=self.config.kq_param,
+            gravity_m_s2=self.config.gravity_m_s2,
+            env_forces=self.env_forces,
+        )
+        cgx, cgy = float(props.cg_body_m[0]), float(props.cg_body_m[1])
+        self._slot_geom = tuple(
+            (
+                float(slot.position_body_m[0]) - cgx,
+                float(slot.position_body_m[1]) - cgy,
+                slot.reaction_yaw_sign,
+            )
+            for slot in self.motor_layout.slots
+        )
+
         # Internal fast state representation (synced into immutable RigidBodyState snapshots)
         self._y: tuple[float, ...] = (0.0,) * 6 + (1.0, 0.0, 0.0, 0.0) + (0.0, 0.0, 0.0)
         self._motor_thrusts: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)

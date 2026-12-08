@@ -113,8 +113,9 @@ class PhysicsEngine:
 
     Consumes body-frame wrenches or 4-motor thrust/RPM vectors and returns a new
     immutable `RigidBodyState` snapshot. Uses an allocation-free scalar RK4 fast
-    path when `env_forces` is `ZeroEnvironmentForces` (mathematically identical
-    in float64 to the generic NumPy RK4 path).
+    path when `env_forces` is `ZeroEnvironmentForces` or exposes
+    `compute_body_wrench_tuple` (e.g. `WhoopAerodynamicsModel`), mathematically
+    identical in float64 to the generic NumPy RK4 path.
     """
 
     def __init__(
@@ -303,7 +304,10 @@ class PhysicsEngine:
         if dt_s <= 0.0:
             raise ValueError(f"dt_s must be positive, got {dt_s!r}.")
 
-        if self.method == "rk4" and isinstance(self.env_forces, ZeroEnvironmentForces):
+        fast_aero_fn = getattr(self.env_forces, "compute_body_wrench_tuple", None)
+        if self.method == "rk4" and (
+            isinstance(self.env_forces, ZeroEnvironmentForces) or callable(fast_aero_fn)
+        ):
             p_w = state.position_w
             v_w = state.velocity_w
             q_wb = state.quaternion_wb
@@ -314,6 +318,8 @@ class PhysicsEngine:
                 float(q_wb[0]), float(q_wb[1]), float(q_wb[2]), float(q_wb[3]),
                 float(o_b[0]), float(o_b[1]), float(o_b[2]),
             )
+            use_aero = None if isinstance(self.env_forces, ZeroEnvironmentForces) else fast_aero_fn
+            total_t = float(np.sum(state.motor_thrust_n)) if use_aero is not None else 0.0
             y_next = self.rk4_step_tuple(
                 y0,
                 fbx=float(force_b_n[0]),
@@ -323,6 +329,8 @@ class PhysicsEngine:
                 tby=float(torque_b_n_m[1]),
                 tbz=float(torque_b_n_m[2]),
                 dt_s=dt_s,
+                aero_fn=use_aero,
+                total_thrust_n=total_t,
             )
             return RigidBodyState.from_ode_vector(
                 y_next,

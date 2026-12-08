@@ -48,6 +48,7 @@ from air65sim.physics.quaternion import (
     quat_to_rotation_matrix,
 )
 from air65sim.rl.action import build_action_space, sanitize_action
+from air65sim.rl.domain_randomization import DomainRandomizationConfig, DomainRandomizer
 from air65sim.rl.observation_adapter import ObservationMode
 from air65sim.rl.reward import HoverRewardCalculator, HoverRewardConfig
 from air65sim.sensors.camera import FPVCameraConfig
@@ -312,6 +313,9 @@ class VirtualEcosystemEnvConfig:
     # Asymmetric training reward (computed from simulator ground truth ONLY; never in obs)
     yaw_alignment_weight: float = 0.35
     reward: HoverRewardConfig = field(default_factory=HoverRewardConfig)
+    domain_randomization: DomainRandomizationConfig = field(
+        default_factory=lambda: DomainRandomizationConfig(enabled=False)
+    )
 
     def __post_init__(self) -> None:
         if self.observation_mode not in ("gate_detector_240p", "telemetry_plus_video", "telemetry_only"):
@@ -470,6 +474,13 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
             loop=cfg.loop_gates,
             target_laps=cfg.target_laps,
             landing_pad_w=cfg.landing_pad_w,
+        )
+        self._domain_randomizer = DomainRandomizer(
+            cfg.domain_randomization,
+            nominal_props=self.ecosystem.sim.props,
+            nominal_gates=cfg.gates,
+            nominal_motor_cfg=self.ecosystem.sim.config.motor_dynamics,
+            nominal_aero_cfg=self.ecosystem.sim.config.aerodynamics,
         )
         self._prev_weighted_dist: float = 0.0
         self._prev_position_w: NDArray[np.float64] = np.zeros(3, dtype=np.float64)
@@ -656,8 +667,28 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
         init_state = self._build_initial_state(options)
 
         self._episode_idx += 1
+        init_soc = 1.0
+        dr_summary: dict[str, Any] | None = None
+        if self.config.domain_randomization.enabled:
+            dr_sample = self._domain_randomizer.sample(self.np_random)
+            self._domain_randomizer.apply_to_ecosystem(self.ecosystem, dr_sample)
+            init_soc = dr_sample.initial_battery_soc
+            dr_summary = dr_sample.to_summary_dict()
+            self._gate_collider = (
+                GateCollisionChecker(dr_sample.gates)
+                if self.config.enable_gate_collision
+                else None
+            )
+            self._gate_tracker = GateProgressTracker(
+                dr_sample.gates,
+                loop=self.config.loop_gates,
+                target_laps=self.config.target_laps,
+                landing_pad_w=self.config.landing_pad_w,
+            )
+
         eco_obs = self.ecosystem.reset(
             initial_state=init_state,
+            initial_soc=init_soc,
             seed=sim_seed,
             link_seed_offset=int(sim_seed % 100_000),
         )
@@ -705,6 +736,7 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
             "observation_mode": self.config.observation_mode,
             "telemetry_valid": float(eco_obs["telemetry_valid"][0]),
             "video_valid": float(eco_obs["video_valid"][0]) if self._use_video else 0.0,
+            "domain_randomization": dr_summary,
         }
         return obs, info
 

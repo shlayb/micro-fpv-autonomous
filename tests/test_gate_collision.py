@@ -392,6 +392,20 @@ def test_smooth_roll_pitch_slew_limit_and_gentleness_penalties() -> None:
         env.close()
 
 
+def test_resolved_pass_dir_xy_fallback_matches_heading_convention() -> None:
+    """Regression for Audit Finding #1: pass_dir_xy=None must yield (sin(h), cos(h))."""
+    for g in DEFAULT_ARENA_GATES:
+        spec_no_override = GateObstacleSpec(
+            name=g.name,
+            center_xy=g.center_xy,
+            heading_deg=g.heading_deg,
+            pass_dir_xy=None,
+        )
+        assert spec_no_override.resolved_pass_dir_xy == pytest.approx(
+            g.resolved_pass_dir_xy, abs=1e-12
+        )
+
+
 def test_stage1_air65_env_crashes_on_gate_collision() -> None:
     env = Air65GymEnv(
         project_root=PROJECT_ROOT,

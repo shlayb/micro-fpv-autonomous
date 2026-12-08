@@ -260,10 +260,16 @@ class VirtualFPVEcosystem:
         self._last_rc_out: RCReceiverOutput | None = None
         self._step_count: int = 0
 
+    def update_gate_poses(self, gates: tuple[Any, ...]) -> None:
+        """Synchronize offscreen 3D FPV scene gate nodes with randomized solid gate specs."""
+        if self._renderer is not None:
+            self._renderer.update_gate_poses(gates)
+
     def reset(
         self,
         *,
         initial_state: RigidBodyState | None = None,
+        initial_soc: float = 1.0,
         seed: int | None = None,
         link_seed_offset: int = 0,
     ) -> dict[str, NDArray[Any]]:
@@ -271,7 +277,7 @@ class VirtualFPVEcosystem:
         active_seed = self.config.seed if seed is None else int(seed)
         init_st = initial_state if initial_state is not None else RigidBodyState.zeros(position_w=(0.0, 0.0, 1.0))
 
-        self.sim.reset(initial_state=init_st, seed=active_seed)
+        self.sim.reset(initial_state=init_st, initial_soc=float(initial_soc), seed=active_seed)
         self.rc_link.reset(seed=self.config.rc_impairment.seed + link_seed_offset)
         self.rc_tx.reset()
         self.rc_rx.reset()
