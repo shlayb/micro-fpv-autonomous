@@ -1,0 +1,123 @@
+# BETAFPV LAVA II 1S 320 mAh 95C LiHV Battery Reference
+# Source: PROMPT_AND_PRD.md (v0.2-draft), Section 9
+
+battery_id: "lava_ii_1s_320mah_95c"
+model_name: "BETAFPV LAVA II 1S 320 mAh 95C"
+source_id: "lava_ii_1s_battery"
+source_url: "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery"
+retrieved_at: "2026-12-06"
+
+specifications:
+  chemistry:
+    value: "LiHV"
+    unit: "categorical"
+    status: "vendor_spec"
+    source_name: "BETAFPV LAVA II 1S Battery Product Page"
+    source_url: "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery"
+    retrieved_at: "2026-12-06"
+  cell_count:
+    value: 1
+    unit: "cells"
+    status: "vendor_spec"
+    source_name: "BETAFPV LAVA II 1S Battery Product Page"
+    source_url: "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery"
+    retrieved_at: "2026-12-06"
+  capacity_mah:
+    value: 320.0
+    unit: "mAh"
+    status: "vendor_spec"
+    source_name: "BETAFPV LAVA II 1S Battery Product Page"
+    source_url: "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery"
+    retrieved_at: "2026-12-06"
+  mass_g:
+    value: 8.2
+    unit: "g"
+    status: "vendor_spec"
+    source_name: "BETAFPV LAVA II 1S Battery Product Page"
+    source_url: "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery"
+    retrieved_at: "2026-12-06"
+    notes: "Verify physical unit mass on precision scale."
+  length_mm:
+    value: 64.0
+    unit: "mm"
+    status: "vendor_spec"
+    source_name: "BETAFPV LAVA II 1S Battery Product Page"
+    source_url: "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery"
+    retrieved_at: "2026-12-06"
+  width_mm:
+    value: 10.0
+    unit: "mm"
+    status: "vendor_spec"
+    source_name: "BETAFPV LAVA II 1S Battery Product Page"
+    source_url: "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery"
+    retrieved_at: "2026-12-06"
+  thickness_mm:
+    value: 6.0
+    unit: "mm"
+    status: "vendor_spec"
+    source_name: "BETAFPV LAVA II 1S Battery Product Page"
+    source_url: "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery"
+    retrieved_at: "2026-12-06"
+  energy_wh:
+    value: 1.22
+    unit: "Wh"
+    status: "vendor_spec"
+    source_name: "BETAFPV LAVA II 1S Battery Product Page"
+    source_url: "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery"
+    retrieved_at: "2026-12-06"
+  max_voltage_v:
+    value: 4.35
+    unit: "V"
+    status: "vendor_spec"
+    source_name: "BETAFPV LAVA II 1S Battery Product Page"
+    source_url: "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery"
+    retrieved_at: "2026-12-06"
+  storage_voltage_v:
+    value: 3.85
+    unit: "V"
+    status: "vendor_spec"
+    source_name: "BETAFPV LAVA II 1S Battery Product Page"
+    source_url: "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery"
+    retrieved_at: "2026-12-06"
+  c_rating:
+    value: 95.0
+    unit: "C"
+    status: "vendor_spec"
+    source_name: "BETAFPV LAVA II 1S Battery Product Page"
+    source_url: "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery"
+    retrieved_at: "2026-12-06"
+    notes: "95C * 0.320 Ah = 30.4 A is a nominal C-rating arithmetic product ONLY, not a validated safe continuous discharge limit."
+  connector:
+    value: "BT2.0"
+    unit: "categorical"
+    status: "vendor_spec"
+    source_name: "BETAFPV LAVA II 1S Battery Product Page"
+    source_url: "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery"
+    retrieved_at: "2026-12-06"
+
+unmeasured_modeling_parameters:
+  ocv_vs_soc_curve:
+    value: null
+    unit: "V"
+    status: "unknown"
+    notes: "Required for accurate battery simulation; acquire via controlled discharge test (PRD Section 9 & 39)."
+  internal_resistance_ohm:
+    value: null
+    unit: "ohm"
+    status: "unknown"
+    notes: "Depends on SOC and temperature; acquire via pulse-load test (PRD Section 9 & 39)."
+  polarization_rc_params:
+    value: null
+    unit: "ohm_F"
+    status: "unknown"
+    notes: "Dynamic voltage sag / Thevenin RC parameters not provided by vendor."
+  high_rate_capacity_derating:
+    value: null
+    unit: "dimensionless"
+    status: "unknown"
+    notes: "Effective capacity under whoop high-C discharge not yet measured."
+  low_voltage_cutoff_v:
+    value: null
+    unit: "V"
+    status: "unknown"
+    notes: "Depends on target flight profile / OSD warning policy."

@@ -1,0 +1,32 @@
+# Python Betaflight-inspired Controller Profile — Air65 II Freestyle
+# Source: PROMPT_AND_PRD.md (v0.2-draft), Sections 11.3, 18, 20.2, 29
+
+vehicle_id: "air65_freestyle"
+implementation_label: "betaflight-inspired"
+is_bit_exact_betaflight: false
+fidelity_statement: >-
+  In-project Python ACRO/rate flight controller inspired by public Betaflight
+  documentation and BETAFPV CLI settings. NOT original Betaflight firmware and
+  NOT bit-exact emulation. Note also that Freestyle stock GF1219S propulsion data
+  is currently missing (bench chart uses GF1207).
+reference_cli_file: null
+reference_cli_url: "https://support.betafpv.com/hc/article_attachments/58300171193113"
+
+rc_input:
+  convention: "rc_standard_1000_2000_us"
+  min_us: 1000.0
+  center_us: 1500.0
+  max_us: 2000.0
+  throttle_zero_us: 1000.0
+  channels: ["roll", "pitch", "yaw", "throttle"]
+
+python_tuning:
+  roll_kp: { value: null, unit: "motor_cmd/(rad/s)", status: "unknown", notes: "Pending Phase 3 Python controller tuning." }
+  roll_ki: { value: null, unit: "motor_cmd/rad", status: "unknown", notes: "Pending Phase 3 Python controller tuning." }
+  roll_kd: { value: null, unit: "motor_cmd/(rad/s^2)", status: "unknown", notes: "Pending Phase 3 Python controller tuning." }
+  pitch_kp: { value: null, unit: "motor_cmd/(rad/s)", status: "unknown", notes: "Pending Phase 3 Python controller tuning." }
+  pitch_ki: { value: null, unit: "motor_cmd/rad", status: "unknown", notes: "Pending Phase 3 Python controller tuning." }
+  pitch_kd: { value: null, unit: "motor_cmd/(rad/s^2)", status: "unknown", notes: "Pending Phase 3 Python controller tuning." }
+  yaw_kp: { value: null, unit: "motor_cmd/(rad/s)", status: "unknown", notes: "Pending Phase 3 Python controller tuning." }
+  yaw_ki: { value: null, unit: "motor_cmd/rad", status: "unknown", notes: "Pending Phase 3 Python controller tuning." }
+  yaw_kd: { value: null, unit: "motor_cmd/(rad/s^2)", status: "unknown", notes: "Pending Phase 3 Python controller tuning." }

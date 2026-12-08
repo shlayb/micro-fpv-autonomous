@@ -1,0 +1,37 @@
+# Opsi B: 240p Gate Perception -> PPO RL Control (Addendum v0.3 + Real-Hardware Architecture)
+# Observation strictly from 240p (320x240) GateDetector output (18-D) + parsed MAVLink ATTITUDE (16-D).
+# Zero ground-truth position, altitude, or velocity in policy observations.
+
+experiment_name: "ppo_gate_detector_240p_champion"
+algorithm: "PPO"
+vehicle_config: "configs/vehicles/air65_champion.yaml"
+controller_config: "configs/controller/air65_champion.yaml"
+observation_stage: "stage3_visual_fpv"
+headless_required: true
+rl_action_hz: 20.0
+seed: 42
+
+action_space:
+  space_type: "Box"
+  low: -1.0
+  high: 1.0
+  shape: [4]
+  channels: ["roll", "pitch", "yaw", "throttle"]
+  rc_mapping_convention: "rc_standard_1000_2000_us"
+
+ppo_hyperparameters:
+  learning_rate: 3.0e-4
+  lr_end: 1.5e-5
+  n_steps: 1024
+  batch_size: 128
+  n_epochs: 10
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_range: 0.2
+  ent_coef: 0.004
+  max_grad_norm: 0.5
+  log_std_init: -0.9
+  net_arch: [128, 128]
+  activation: "tanh"
+  use_vec_normalize: true
+  init_throttle_bias_to_hover: true

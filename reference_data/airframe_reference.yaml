@@ -1,0 +1,227 @@
+# Air65 II Frames, Flight Controller / ESC, and Stock Propellers Reference
+# Source: PROMPT_AND_PRD.md (v0.2-draft), Sections 6, 8, and 10
+
+retrieved_at: "2026-12-06"
+
+frames:
+  air65_champion_frame:
+    name: "Air65 Champion Brushless Whoop Frame"
+    used_by: ["champion"]
+    source_url: "https://betafpv.com/products/air65-champion-brushless-whoop-frame"
+    material:
+      value: "PP"
+      unit: "categorical"
+      status: "vendor_spec"
+      source_name: "Air65 Champion Frame Product Page"
+      source_url: "https://betafpv.com/products/air65-champion-brushless-whoop-frame"
+      retrieved_at: "2026-12-06"
+    mass_g:
+      value: 2.20
+      unit: "g"
+      status: "vendor_spec"
+      source_name: "Air65 Champion Frame Product Page"
+      source_url: "https://betafpv.com/products/air65-champion-brushless-whoop-frame"
+      retrieved_at: "2026-12-06"
+    wheelbase_mm:
+      value: 65.0
+      unit: "mm"
+      status: "vendor_spec"
+      source_name: "Air65 Champion Frame Product Page"
+      source_url: "https://betafpv.com/products/air65-champion-brushless-whoop-frame"
+      retrieved_at: "2026-12-06"
+    max_dimensions_mm:
+      value: [82.6, 82.6, 13.2]
+      unit: "mm"
+      status: "vendor_spec"
+      source_name: "Air65 Champion Frame Product Page"
+      source_url: "https://betafpv.com/products/air65-champion-brushless-whoop-frame"
+      retrieved_at: "2026-12-06"
+    duct_diameter_mm:
+      value: 33.0
+      unit: "mm"
+      status: "vendor_spec"
+      source_name: "Air65 Champion Frame Product Page"
+      source_url: "https://betafpv.com/products/air65-champion-brushless-whoop-frame"
+      retrieved_at: "2026-12-06"
+    duct_height_mm:
+      value: 3.8
+      unit: "mm"
+      status: "vendor_spec"
+      source_name: "Air65 Champion Frame Product Page"
+      source_url: "https://betafpv.com/products/air65-champion-brushless-whoop-frame"
+      retrieved_at: "2026-12-06"
+    fc_mounting_mm:
+      value: [25.5, 25.5]
+      unit: "mm"
+      status: "vendor_spec"
+      source_name: "Air65 Champion Frame Product Page"
+      source_url: "https://betafpv.com/products/air65-champion-brushless-whoop-frame"
+      retrieved_at: "2026-12-06"
+    battery_slot_mm:
+      value: [11.4, 6.2]
+      unit: "mm"
+      status: "vendor_spec"
+      source_name: "Air65 Champion Frame Product Page"
+      source_url: "https://betafpv.com/products/air65-champion-brushless-whoop-frame"
+      retrieved_at: "2026-12-06"
+    motor_mounting: "3-M1.4, bolt circle 6.6 mm, M1.4 x 2 mm screws"
+
+  air65_ii_frame:
+    name: "Air65 II Brushless Whoop Frame"
+    used_by: ["racing", "freestyle"]
+    source_url: "https://betafpv.com/products/air65-ii-brushless-whoop-frame"
+    material:
+      value: "PP"
+      unit: "categorical"
+      status: "vendor_spec"
+      source_name: "Air65 II Frame Product Page"
+      source_url: "https://betafpv.com/products/air65-ii-brushless-whoop-frame"
+      retrieved_at: "2026-12-06"
+    mass_g:
+      value: 2.65
+      unit: "g"
+      status: "vendor_spec"
+      source_name: "Air65 II Frame Product Page"
+      source_url: "https://betafpv.com/products/air65-ii-brushless-whoop-frame"
+      retrieved_at: "2026-12-06"
+    wheelbase_mm:
+      value: 65.0
+      unit: "mm"
+      status: "vendor_spec"
+      source_name: "Air65 II Frame Product Page"
+      source_url: "https://betafpv.com/products/air65-ii-brushless-whoop-frame"
+      retrieved_at: "2026-12-06"
+    max_dimensions_mm:
+      value: [82.6, 82.6, 15.1]
+      unit: "mm"
+      status: "vendor_spec"
+      source_name: "Air65 II Frame Product Page"
+      source_url: "https://betafpv.com/products/air65-ii-brushless-whoop-frame"
+      retrieved_at: "2026-12-06"
+    duct_diameter_mm:
+      value: 33.0
+      unit: "mm"
+      status: "vendor_spec"
+      source_name: "Air65 II Frame Product Page"
+      source_url: "https://betafpv.com/products/air65-ii-brushless-whoop-frame"
+      retrieved_at: "2026-12-06"
+    duct_height_mm:
+      value: 3.8
+      unit: "mm"
+      status: "vendor_spec"
+      source_name: "Air65 II Frame Product Page"
+      source_url: "https://betafpv.com/products/air65-ii-brushless-whoop-frame"
+      retrieved_at: "2026-12-06"
+    fc_mounting_mm:
+      value: [25.5, 25.5]
+      unit: "mm"
+      status: "vendor_spec"
+      source_name: "Air65 II Frame Product Page"
+      source_url: "https://betafpv.com/products/air65-ii-brushless-whoop-frame"
+      retrieved_at: "2026-12-06"
+    battery_slot_mm:
+      value: [11.4, 6.2]
+      unit: "mm"
+      status: "vendor_spec"
+      source_name: "Air65 II Frame Product Page"
+      source_url: "https://betafpv.com/products/air65-ii-brushless-whoop-frame"
+      retrieved_at: "2026-12-06"
+    motor_mounting: "3-M1.4, bolt circle 6.6 mm, M1.4 x 3 mm screws"
+    vendor_thrust_claim_note: "BETAFPV claims +5% thrust vs prior Air65 frame; DO NOT apply automatically without matched bench validation."
+
+flight_controller_esc:
+  model: "Matrix 1S 5IN1 II"
+  source_url: "https://betafpv.com/collections/brushless-flight-controller/products/matrix-1s-5in1-ii-brushless-flight-controller"
+  mcu: "STM32G473CEU6 (vendor page writes STM32G473C EU6)"
+  gyro_variants:
+    - "ICM42688P"
+    - "ICM42622"
+    - "BMI270"
+    - "LSM6DSK320X"
+  blackbox_memory_mb: 16
+  onboard_sensors: ["voltage_sensing", "current_sensing"]
+  bec: "5 V, max 3 A"
+  uarts: ["UART1", "UART2 (VTX)", "UART3 (RX)", "UART4"]
+  esc_input: "1S only"
+  esc_continuous_current_a:
+    value: 12.0
+    unit: "A"
+    status: "vendor_spec"
+    source_name: "Matrix 1S 5IN1 II Product Page"
+    source_url: "https://betafpv.com/collections/brushless-flight-controller/products/matrix-1s-5in1-ii-brushless-flight-controller"
+    retrieved_at: "2026-12-06"
+    notes: "Ambiguous whether 12 A continuous / 18 A peak is per-channel or per-board; confirm with vendor."
+  esc_peak_current_a:
+    value: 18.0
+    unit: "A"
+    status: "vendor_spec"
+    source_name: "Matrix 1S 5IN1 II Product Page"
+    source_url: "https://betafpv.com/collections/brushless-flight-controller/products/matrix-1s-5in1-ii-brushless-flight-controller"
+    retrieved_at: "2026-12-06"
+    notes: "Ambiguous whether per-channel or per-board."
+  esc_firmware_reference: "Bluejay BB51 (build listed: A_X_5_96KHz_V0.19.hex)"
+  motor_protocols_hardware_reference: ["DSHOT300", "DSHOT600"]
+  rx_onboard: "Serial ELRS 2.4 GHz"
+  vtx_onboard: "5.8 GHz, 25-400 mW"
+  weight_solder_free_g:
+    value: 4.1
+    unit: "g"
+    status: "vendor_spec"
+    source_name: "Matrix 1S 5IN1 II Product Page"
+    source_url: "https://betafpv.com/collections/brushless-flight-controller/products/matrix-1s-5in1-ii-brushless-flight-controller"
+    retrieved_at: "2026-12-06"
+    uncertainty:
+      plus_minus: 0.1
+      notes: "Vendor states 4.1 +- 0.1 g solder-free."
+  weight_solder_required_g:
+    value: 3.76
+    unit: "g"
+    status: "vendor_spec"
+    source_name: "Matrix 1S 5IN1 II Product Page"
+    source_url: "https://betafpv.com/collections/brushless-flight-controller/products/matrix-1s-5in1-ii-brushless-flight-controller"
+    retrieved_at: "2026-12-06"
+  mounting_listing_note: "FC listing specifies 26 x 26 mm while Air65 frames specify 25.5 x 25.5 mm mounting holes."
+
+propellers:
+  GF1207_3B:
+    model: "Gemfan GF1207 3-blade"
+    blades: 3
+    stock_on_variants: ["champion", "racing"]
+    tested_on_0702_bench_chart_for: ["champion", "racing", "freestyle"]
+    diameter_mm:
+      value: null
+      unit: "mm"
+      status: "unknown"
+      notes: "Do not guess diameter or pitch from '1207' product code alone (PRD Section 8.1)."
+    pitch_mm:
+      value: null
+      unit: "mm"
+      status: "unknown"
+      notes: "Confirm from Gemfan official datasheet or physical measurement."
+    torque_coeff_kq:
+      value: null
+      unit: "N*m/(rad/s)^2"
+      status: "unknown"
+      notes: "Requires reaction torque stand measurement (PRD Section 39)."
+
+  GF1219S_3B:
+    model: "Gemfan GF1219S 3-blade"
+    blades: 3
+    stock_on_variants: ["freestyle"]
+    tested_on_0702_bench_chart_for: []
+    mismatch_warning: "Air65 II Freestyle ships with GF1219S 3-blade, but BETAFPV's 0702 motor bench chart tested the Freestyle 25,000 KV motor with GF1207 3-blade. Do NOT use GF1207 bench data as the stock Freestyle system curve."
+    diameter_mm:
+      value: null
+      unit: "mm"
+      status: "unknown"
+      notes: "Do not guess diameter or pitch from '1219S' product code alone (PRD Section 8.1)."
+    pitch_mm:
+      value: null
+      unit: "mm"
+      status: "unknown"
+      notes: "Confirm from Gemfan official datasheet or physical measurement."
+    torque_coeff_kq:
+      value: null
+      unit: "N*m/(rad/s)^2"
+      status: "unknown"
+      notes: "Requires reaction torque stand measurement (PRD Section 39)."

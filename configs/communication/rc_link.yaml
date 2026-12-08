@@ -1,0 +1,28 @@
+# Virtual RC / ELRS-Like Control Link Configuration (Addendum v0.3, Sections 8, 9 & 18)
+# Models channel/control transport behavior; NOT bit-exact ExpressLRS RF framing.
+
+rc_link:
+  enabled: true
+  protocol_model: elrs_like_channel_link
+  status: design_choice
+  notes: >
+    Configurable channel transport model (100 Hz default experiment rate, 11-bit quantization,
+    ZOH transmitter, and safe drop-motors failsafe on timeout). Not bit-exact ELRS/CRSF RF.
+  policy_action_rate_hz: 20.0
+  transmitter_update_rate_hz: 100.0
+  update_rate_hz: 100.0
+  channel_resolution_bits: 11
+  min_us: 1000.0
+  center_us: 1500.0
+  max_us: 2000.0
+  transport:
+    latency_ms: 0.0
+    jitter_ms: 0.0
+    packet_loss_probability: 0.0
+    reorder_probability: 0.0
+    max_queue_size: 64
+    drop_old_on_full: true
+    seed: 303
+  failsafe:
+    timeout_ms: 100.0
+    action: drop_motors  # safe drop on timeout (Addendum Section 9.2 — never fake position hold)

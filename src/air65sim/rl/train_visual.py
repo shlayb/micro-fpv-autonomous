@@ -1,0 +1,814 @@
+"""Training entrypoint for Jalur 2 Virtual FPV Ecosystem RL (MAVLink 20 Hz + FPV Camera).
+
+Trains a sim-to-real-clean PPO policy using `VirtualEcosystemGymEnv`:
+- `telemetry_plus_video` (default): `MultiInputPolicy` with custom `VisualTelemetryExtractor`
+  (CoordConv 4-layer spatial CNN on stacked RGB FPV frames + LayerNorm MLP on MAVLink 20 Hz
+  telemetry). Zero ground-truth position, altitude, or velocity enters the policy.
+- `telemetry_only`: `MlpPolicy` on MAVLink 20 Hz telemetry only.
+
+All actions pass through `RLActionAdapter -> VirtualRCTransmitter (100 Hz, 11-bit) ->
+VirtualRCLink -> VirtualRCReceiver -> 4 kHz Python FC -> 10 kHz 6-DOF Level-3 physics`.
+
+Usage:
+  python -m air65sim.rl.train_visual --timesteps 80000 --n-envs 4
+  python -m air65sim.rl.train_visual --mode telemetry_only --timesteps 100000 --n-envs 6
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import os
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+import gymnasium as gym
+import numpy as np
+import torch
+from gymnasium import spaces
+from stable_baselines3 import PPO
+from stable_baselines3.common.callbacks import BaseCallback, CallbackList
+from stable_baselines3.common.env_checker import check_env
+from stable_baselines3.common.monitor import Monitor
+from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
+from torch import nn
+
+from air65sim.rl.callbacks import RewardComponentsCallback
+from air65sim.rl.plotting import plot_training_history, write_metrics_csv
+from air65sim.rl.train import _linear_lr_schedule, format_utc7_timestamp
+from air65sim.rl.visual_env import (
+    EcosystemRLMode,
+    EcosystemTaskMode,
+    VirtualEcosystemEnvConfig,
+    VirtualEcosystemGymEnv,
+)
+from air65sim.utils.config import (
+    load_controller_config,
+    load_rl_config,
+    load_simulation_config,
+    load_vehicle_config,
+)
+from air65sim.utils.logging import configure_logging
+from air65sim.utils.reproducibility import seed_everything, write_config_snapshot
+
+
+class VisualTelemetryExtractor(BaseFeaturesExtractor):
+    """Compact CoordConv CNN + MAVLink Telemetry MLP feature extractor for `MultiInputPolicy`.
+
+    Appends fixed normalized camera pixel coordinates `(u, v) in [-1, 1]^2` (pure sensor-frame
+    pixel coordinates, zero ground truth) so the spatial CNN directly reads gate/floor location
+    and scale for visual hover & altitude stabilization.
+    """
+
+    def __init__(
+        self,
+        observation_space: spaces.Dict,
+        *,
+        vision_dim: int = 128,
+        telemetry_dim: int = 64,
+    ) -> None:
+        super().__init__(observation_space, features_dim=vision_dim + telemetry_dim)
+
+        img_space = observation_space.spaces["image"]
+        telem_space = observation_space.spaces["telemetry"]
+        assert isinstance(img_space, spaces.Box)
+        assert isinstance(telem_space, spaces.Box)
+        c_in, h, w = int(img_space.shape[0]), int(img_space.shape[1]), int(img_space.shape[2])
+        telem_in = int(telem_space.shape[0])
+
+        # Fixed CoordConv (u, v) pixel coordinate channels in [-1, 1] (no ground truth)
+        ys = torch.linspace(-1.0, 1.0, h).view(1, 1, h, 1).expand(1, 1, h, w)
+        xs = torch.linspace(-1.0, 1.0, w).view(1, 1, 1, w).expand(1, 1, h, w)
+        self.register_buffer("_coord_grid", torch.cat([xs, ys], dim=1), persistent=False)
+
+        if min(h, w) >= 160:
+            # 240p+ (e.g. 320x240) spatial pyramid: stride 4->2->2->2->2 keeps 4x5 spatial grid & low VRAM
+            self.cnn = nn.Sequential(
+                nn.Conv2d(c_in + 2, 16, kernel_size=8, stride=4, padding=2),
+                nn.ReLU(inplace=True),
+                nn.Conv2d(16, 32, kernel_size=4, stride=2, padding=1),
+                nn.ReLU(inplace=True),
+                nn.Conv2d(32, 48, kernel_size=3, stride=2, padding=1),
+                nn.ReLU(inplace=True),
+                nn.Conv2d(48, 64, kernel_size=3, stride=2, padding=1),
+                nn.ReLU(inplace=True),
+                nn.Conv2d(64, 64, kernel_size=3, stride=2, padding=1),
+                nn.ReLU(inplace=True),
+                nn.Flatten(),
+            )
+        else:
+            # Compact low-res branch (backward-compatible with 64x48 checkpoints)
+            self.cnn = nn.Sequential(
+                nn.Conv2d(c_in + 2, 16, kernel_size=5, stride=2, padding=2),
+                nn.ReLU(inplace=True),
+                nn.Conv2d(16, 32, kernel_size=3, stride=2, padding=1),
+                nn.ReLU(inplace=True),
+                nn.Conv2d(32, 32, kernel_size=3, stride=2, padding=1),
+                nn.ReLU(inplace=True),
+                nn.Conv2d(32, 32, kernel_size=3, stride=2, padding=1),
+                nn.ReLU(inplace=True),
+                nn.Flatten(),
+            )
+        with torch.no_grad():
+            dummy = torch.zeros(1, c_in + 2, h, w)
+            flat_dim = int(self.cnn(dummy).shape[1])
+
+        self.vision_head = nn.Sequential(
+            nn.Linear(flat_dim, vision_dim),
+            nn.LayerNorm(vision_dim),
+            nn.Tanh(),
+        )
+        self.telemetry_net = nn.Sequential(
+            nn.Linear(telem_in, telemetry_dim),
+            nn.LayerNorm(telemetry_dim),
+            nn.Tanh(),
+        )
+
+    def forward(self, observations: dict[str, torch.Tensor]) -> torch.Tensor:
+        img = observations["image"]
+        if img.dtype == torch.uint8:
+            img = img.float() / 255.0
+        else:
+            img = img.float()
+            # Guard in case caller passed unnormalized float [0, 255]
+            if img.numel() > 0 and float(img.detach().max()) > 1.5:
+                img = img / 255.0
+
+        coords = self._coord_grid.expand(img.shape[0], -1, -1, -1).to(
+            device=img.device, dtype=img.dtype
+        )
+        vis_feat = self.vision_head(self.cnn(torch.cat([img, coords], dim=1)))
+        tel_feat = self.telemetry_net(observations["telemetry"].float())
+        return torch.cat([vis_feat, tel_feat], dim=1)
+
+
+class _VisualEnvFactory:
+    """Picklable Windows spawn-safe factory for `SubprocVecEnv` visual ecosystem workers."""
+
+    def __init__(
+        self,
+        project_root: Path,
+        env_config: VirtualEcosystemEnvConfig,
+        seed: int,
+    ) -> None:
+        self.project_root = Path(project_root)
+        self.env_config = env_config
+        self.seed = int(seed)
+
+    def __call__(self) -> gym.Env[Any, Any]:
+        env = VirtualEcosystemGymEnv(
+            project_root=self.project_root,
+            config=self.env_config,
+            render_mode=None,
+        )
+        env.reset(seed=self.seed)
+        return Monitor(env)
+
+
+class LiveCheckpointCallback(BaseCallback):
+    """Atomically writes `_live_latest.zip` after each rollout for zero-overhead `--watch` 3D viewing."""
+
+    def __init__(self, live_stem: Path, *, verbose: int = 0) -> None:
+        super().__init__(verbose=verbose)
+        self._live_stem = Path(live_stem)
+        self._tmp_zip = self._live_stem.with_name(f"{self._live_stem.name}_tmp.zip")
+        self._dst_zip = self._live_stem.with_suffix(".zip")
+
+    def _on_step(self) -> bool:
+        return True
+
+    def _on_rollout_end(self) -> None:
+        try:
+            self._live_stem.parent.mkdir(parents=True, exist_ok=True)
+            self.model.save(str(self._tmp_zip))
+            os.replace(self._tmp_zip, self._dst_zip)
+            vec_env = self.model.get_env()
+            if isinstance(vec_env, VecNormalize) and vec_env.norm_obs:
+                tmp_vn = self._live_stem.with_name(f"{self._live_stem.name}_tmp_vecnormalize.pkl")
+                dst_vn = self._live_stem.with_name(f"{self._live_stem.name}_vecnormalize.pkl")
+                vec_env.save(str(tmp_vn))
+                os.replace(tmp_vn, dst_vn)
+        except OSError:
+            pass
+
+
+class BestVisualPolicyEvalCallback(BaseCallback):
+    """Periodic deterministic evaluator saving the best Jalur-2 checkpoint."""
+
+    def __init__(
+        self,
+        *,
+        project_root: Path,
+        env_config: VirtualEcosystemEnvConfig,
+        best_checkpoint_stem: Path,
+        eval_freq_timesteps: int = 8_192,
+        n_eval_episodes: int = 4,
+        base_seed: int = 2000,
+        verbose: int = 1,
+    ) -> None:
+        super().__init__(verbose=verbose)
+        self._project_root = Path(project_root)
+        self._env_config = env_config
+        self._best_stem = Path(best_checkpoint_stem)
+        self._eval_freq = max(1, int(eval_freq_timesteps))
+        self._n_eval_episodes = max(1, int(n_eval_episodes))
+        self._base_seed = int(base_seed)
+        self._next_eval_step = self._eval_freq
+        self.best_mean_reward: float = -float("inf")
+        self.best_checkpoint_path: Path | None = None
+        self.best_vecnormalize_path: Path | None = None
+        self._eval_env: VirtualEcosystemGymEnv | None = None
+        self.history: list[dict[str, float]] = []
+
+    def _on_training_start(self) -> None:
+        self._eval_env = VirtualEcosystemGymEnv(
+            project_root=self._project_root,
+            config=self._env_config,
+            render_mode=None,
+        )
+
+    def _on_step(self) -> bool:
+        if self.num_timesteps < self._next_eval_step:
+            return True
+        while self._next_eval_step <= self.num_timesteps:
+            self._next_eval_step += self._eval_freq
+        self._run_eval()
+        return True
+
+    def _normalize_obs_if_needed(self, obs: Any) -> Any:
+        vec_env = self.model.get_env()
+        if isinstance(vec_env, VecNormalize) and vec_env.norm_obs and isinstance(obs, np.ndarray):
+            mean = vec_env.obs_rms.mean
+            var = vec_env.obs_rms.var
+            eps = float(getattr(vec_env, "epsilon", 1e-8))
+            clip_obs = float(vec_env.clip_obs)
+            return np.clip((obs - mean) / np.sqrt(var + eps), -clip_obs, clip_obs).astype(np.float32)
+        return obs
+
+    def _run_eval(self) -> None:
+        assert self._eval_env is not None
+        ep_rewards: list[float] = []
+        ep_lengths: list[int] = []
+        ep_pos_errs: list[float] = []
+        ep_gates: list[float] = []
+        ep_laps: list[float] = []
+        successes = 0
+        landings = 0
+        crashes = 0
+
+        for i in range(self._n_eval_episodes):
+            obs, _info = self._eval_env.reset(seed=self._base_seed + i)
+            done = False
+            ep_rew = 0.0
+            ep_len = 0
+            pos_errs: list[float] = []
+            last_info: dict[str, Any] = {}
+            while not done:
+                norm_obs = self._normalize_obs_if_needed(obs)
+                action, _ = self.model.predict(norm_obs, deterministic=True)
+                obs, reward, terminated, truncated, info = self._eval_env.step(action)
+                ep_rew += float(reward)
+                ep_len += 1
+                pos_errs.append(float(info["position_error_m"]))
+                last_info = info
+                done = bool(terminated or truncated)
+            ep_rewards.append(ep_rew)
+            ep_lengths.append(ep_len)
+            ep_pos_errs.append(float(np.mean(pos_errs)) if pos_errs else 0.0)
+            ep_gates.append(float(last_info.get("gates_passed", 0)))
+            ep_laps.append(float(last_info.get("laps_completed", 0)))
+            if last_info.get("landed_safely"):
+                landings += 1
+            if last_info.get("is_success"):
+                successes += 1
+            if last_info.get("termination_reason") is not None:
+                crashes += 1
+
+        mean_rew = float(np.mean(ep_rewards))
+        mean_len = float(np.mean(ep_lengths))
+        mean_err = float(np.mean(ep_pos_errs))
+        mean_gates = float(np.mean(ep_gates))
+        mean_laps = float(np.mean(ep_laps))
+        landed_rate = float(landings / self._n_eval_episodes)
+        succ_rate = float(successes / self._n_eval_episodes)
+        crash_rate = float(crashes / self._n_eval_episodes)
+
+        self.logger.record("eval/mean_reward", mean_rew)
+        self.logger.record("eval/mean_ep_length", mean_len)
+        self.logger.record("eval/mean_pos_error_m", mean_err)
+        self.logger.record("eval/gates_passed", mean_gates)
+        self.logger.record("eval/laps_completed", mean_laps)
+        self.logger.record("eval/landed_rate", landed_rate)
+        self.logger.record("eval/success_rate", succ_rate)
+        self.logger.record("eval/crash_rate", crash_rate)
+        self.history.append(
+            {
+                "timesteps": float(self.num_timesteps),
+                "eval/mean_reward": mean_rew,
+                "eval/mean_ep_length": mean_len,
+                "eval/mean_pos_error_m": mean_err,
+                "eval/gates_passed": mean_gates,
+                "eval/laps_completed": mean_laps,
+                "eval/landed_rate": landed_rate,
+                "eval/success_rate": succ_rate,
+                "eval/crash_rate": crash_rate,
+            }
+        )
+
+        if mean_rew > self.best_mean_reward:
+            self.best_mean_reward = mean_rew
+            self._best_stem.parent.mkdir(parents=True, exist_ok=True)
+            self.model.save(str(self._best_stem))
+            self.best_checkpoint_path = self._best_stem.with_suffix(".zip")
+
+            vec_env = self.model.get_env()
+            if isinstance(vec_env, VecNormalize) and vec_env.norm_obs:
+                vn_path = self._best_stem.with_name(f"{self._best_stem.name}_vecnormalize.pkl")
+                vec_env.save(str(vn_path))
+                self.best_vecnormalize_path = vn_path
+
+            if self.verbose > 0:
+                print(
+                    f"[VISUAL EVAL @ {self.num_timesteps:7d}] NEW BEST! mean_rew={mean_rew:+7.2f} | "
+                    f"gates={mean_gates:.2f} | landed={landed_rate*100:5.1f}% | "
+                    f"crash={crash_rate*100:5.1f}% | len={mean_len:5.1f} -> {self.best_checkpoint_path.name}"
+                )
+        elif self.verbose > 0:
+            print(
+                f"[VISUAL EVAL @ {self.num_timesteps:7d}] mean_rew={mean_rew:+7.2f} "
+                f"(best={self.best_mean_reward:+7.2f}) | gates={mean_gates:.2f} | "
+                f"landed={landed_rate*100:5.1f}% | crash={crash_rate*100:5.1f}% | len={mean_len:5.1f}"
+            )
+
+    def _on_training_end(self) -> None:
+        if self._eval_env is not None:
+            self._eval_env.close()
+            self._eval_env = None
+
+
+@dataclass(frozen=True)
+class VisualPPOTrainResult:
+    """Artifacts produced by a Jalur-2 Virtual Ecosystem PPO training run."""
+
+    experiment_name: str
+    run_id: str
+    observation_mode: EcosystemRLMode
+    checkpoint_path: Path
+    vecnormalize_path: Path | None
+    best_checkpoint_path: Path | None
+    best_vecnormalize_path: Path | None
+    snapshot_path: Path
+    metrics_csv_path: Path
+    plot_path: Path
+    total_timesteps: int
+    seed: int
+
+
+def train_visual_ppo(
+    *,
+    project_root: str | Path,
+    rl_config_path: str | Path | None = None,
+    output_dir: str | Path | None = None,
+    observation_mode: EcosystemRLMode = "gate_detector_240p",
+    task: EcosystemTaskMode = "gate_race",
+    target_laps: int = 1,
+    yolo_weights_path: str | Path | None = None,
+    total_timesteps: int = 80_000,
+    n_envs: int = 4,
+    seed: int | None = None,
+    env_config: VirtualEcosystemEnvConfig | None = None,
+    high_fidelity: bool = True,
+    takeoff_from_ground: bool = True,
+    image_width: int = 320,
+    image_height: int = 240,
+    analog_effects: bool = False,
+    latency_ms: float = 0.0,
+    ppo_overrides: dict[str, Any] | None = None,
+    enable_tensorboard: bool = True,
+    use_subproc: bool | None = None,
+    eval_freq: int | None = None,
+    resume_checkpoint: str | Path | None = None,
+    reset_log_std: bool = False,
+    device: str = "auto",
+    verbose: int = 1,
+) -> VisualPPOTrainResult:
+    """Train Jalur-2 PPO strictly through 240p Vision + MAVLink 20 Hz + Virtual RC 100 Hz."""
+    root = Path(project_root)
+    logger = configure_logging("INFO")
+
+    default_cfg_map = {
+        "gate_detector_240p": "ppo_gate_detector_240p.yaml",
+        "telemetry_plus_video": "ppo_telemetry_video.yaml",
+        "telemetry_only": "ppo_telemetry_attitude.yaml",
+    }
+    default_cfg_name = default_cfg_map[observation_mode]
+    cfg_path = (
+        root / "configs" / "rl" / default_cfg_name
+        if rl_config_path is None
+        else Path(rl_config_path)
+    )
+    rl_cfg = load_rl_config(cfg_path)
+    sim_cfg = load_simulation_config(root / "configs" / "simulation.yaml")
+    veh_cfg = load_vehicle_config(root / rl_cfg.vehicle_config)
+    ctrl_cfg = load_controller_config(root / rl_cfg.controller_config)
+
+    active_seed = rl_cfg.seed if seed is None else int(seed)
+    seed_everything(active_seed)
+
+    active_env_cfg = env_config or VirtualEcosystemEnvConfig(
+        vehicle_name=veh_cfg.vehicle.id,
+        observation_mode=observation_mode,
+        task=task,
+        target_laps=int(target_laps),
+        yolo_weights_path=str(yolo_weights_path) if yolo_weights_path is not None else None,
+        high_fidelity_physics=high_fidelity,
+        takeoff_from_ground=takeoff_from_ground,
+        image_width=int(image_width),
+        image_height=int(image_height),
+        policy_rate_hz=rl_cfg.rl_action_hz,
+        analog_effects_enabled=analog_effects,
+        analog_noise_level=0.06 if analog_effects else 0.0,
+        analog_brightness_variation=0.05 if analog_effects else 0.0,
+        analog_interference_level=0.04 if analog_effects else 0.0,
+        analog_scanline_strength=0.12 if analog_effects else 0.0,
+        mavlink_latency_ms=latency_ms,
+        video_latency_ms=latency_ms,
+        rc_latency_ms=0.5 * latency_ms,
+    )
+    # Only raw-pixel end-to-end mode uses MultiInputPolicy + Dict image space
+    is_raw_pixel_cnn = active_env_cfg.observation_mode == "telemetry_plus_video"
+
+    # Pre-training SB3 check_env gate
+    probe_env = VirtualEcosystemGymEnv(
+        project_root=root, config=active_env_cfg, render_mode=None
+    )
+    try:
+        check_env(probe_env, warn=True)
+        hover_throttle_action = float(probe_env._hover_throttle_action)
+    finally:
+        probe_env.close()
+    logger.info(
+        "SB3 check_env PASSED for VirtualEcosystemGymEnv (mode=%s, high_fidelity=%s, hover_thr=%.3f).",
+        active_env_cfg.observation_mode,
+        active_env_cfg.high_fidelity_physics,
+        hover_throttle_action,
+    )
+
+    exp_root = (root / "experiments") if output_dir is None else Path(output_dir)
+    ckpt_dir = exp_root / "checkpoints"
+    cfg_snap_dir = exp_root / "configs"
+    logs_dir = exp_root / "logs"
+    plots_dir = exp_root / "plots"
+    tb_dir = exp_root / "tensorboard"
+    for d in (ckpt_dir, cfg_snap_dir, logs_dir, plots_dir):
+        d.mkdir(parents=True, exist_ok=True)
+    if enable_tensorboard:
+        tb_dir.mkdir(parents=True, exist_ok=True)
+
+    ts_utc7 = format_utc7_timestamp()
+    run_id = f"{rl_cfg.experiment_name}_seed{active_seed}_{ts_utc7}"
+
+    snapshot_path = write_config_snapshot(
+        cfg_snap_dir / f"{run_id}_snapshot.json",
+        seed=active_seed,
+        configs={
+            "rl": rl_cfg,
+            "simulation": sim_cfg,
+            "vehicle": veh_cfg,
+            "controller": ctrl_cfg,
+            "ecosystem_env": asdict(active_env_cfg),
+        },
+    )
+
+    ppo_kwargs: dict[str, Any] = dict(rl_cfg.ppo_hyperparameters)
+    if ppo_overrides:
+        ppo_kwargs.update(ppo_overrides)
+
+    lr_end = ppo_kwargs.pop("lr_end", None)
+    log_std_init = ppo_kwargs.pop("log_std_init", -1.2)
+    net_arch = ppo_kwargs.pop("net_arch", [128, 128])
+    ppo_kwargs.pop("activation", None)
+    ppo_kwargs.pop("use_vec_normalize", None)
+    init_throttle_bias = bool(ppo_kwargs.pop("init_throttle_bias_to_hover", True))
+
+    if (
+        lr_end is not None
+        and "learning_rate" in ppo_kwargs
+        and isinstance(ppo_kwargs["learning_rate"], (int, float))
+    ):
+        ppo_kwargs["learning_rate"] = _linear_lr_schedule(
+            float(ppo_kwargs["learning_rate"]), float(lr_end)
+        )
+
+    arch_list = [int(h) for h in net_arch]
+    policy_kwargs: dict[str, Any] = dict(ppo_kwargs.pop("policy_kwargs", {}))
+    policy_kwargs["log_std_init"] = float(log_std_init)
+    policy_kwargs["net_arch"] = {"pi": arch_list, "vf": arch_list}
+    policy_kwargs["activation_fn"] = nn.Tanh
+    if is_raw_pixel_cnn:
+        policy_kwargs["features_extractor_class"] = VisualTelemetryExtractor
+        policy_kwargs["features_extractor_kwargs"] = {
+            "vision_dim": 128,
+            "telemetry_dim": 64,
+        }
+        policy_kwargs["normalize_images"] = True
+    ppo_kwargs["policy_kwargs"] = policy_kwargs
+
+    if (
+        n_envs > 1
+        and "n_steps" in ppo_kwargs
+        and (ppo_overrides is None or "n_steps" not in ppo_overrides)
+    ):
+        target_buf = max(256, int(ppo_kwargs["n_steps"]))
+        bs = max(1, int(ppo_kwargs.get("batch_size", 64)))
+        step_quantum = bs // math.gcd(bs, n_envs)
+        per_env = max(64, target_buf // n_envs)
+        per_env = int(math.ceil(per_env / step_quantum) * step_quantum)
+        ppo_kwargs["n_steps"] = per_env
+
+    env_fns = [
+        _VisualEnvFactory(root, active_env_cfg, active_seed + i)
+        for i in range(max(1, n_envs))
+    ]
+    spawn_subproc = (n_envs > 1) if use_subproc is None else bool(use_subproc and n_envs > 1)
+    base_vec_env = SubprocVecEnv(env_fns) if spawn_subproc else DummyVecEnv(env_fns)
+    gamma_val = float(ppo_kwargs.get("gamma", 0.99))
+
+    resume_path = Path(resume_checkpoint) if resume_checkpoint is not None else None
+    if resume_path is not None and not resume_path.is_file():
+        raise FileNotFoundError(f"Resume checkpoint not found: {resume_path}")
+    resume_vn_path = (
+        resume_path.with_name(f"{resume_path.stem}_vecnormalize.pkl")
+        if resume_path is not None
+        else None
+    )
+
+    # For raw-pixel Dict obs, normalize rewards only; for 34-D detector / 16-D telemetry, normalize obs & rewards
+    if (not is_raw_pixel_cnn) and resume_vn_path is not None and resume_vn_path.is_file():
+        vec_env: Any = VecNormalize.load(str(resume_vn_path), base_vec_env)
+        vec_env.training = True
+        vec_env.norm_reward = True
+    else:
+        vec_env = VecNormalize(
+            base_vec_env,
+            norm_obs=not is_raw_pixel_cnn,
+            norm_reward=True,
+            clip_obs=10.0,
+            clip_reward=10.0,
+            gamma=gamma_val,
+        )
+
+    checkpoint_stem = ckpt_dir / run_id
+    best_stem = ckpt_dir / f"{run_id}_best"
+    vecnorm_path: Path | None = None
+    best_ckpt_path: Path | None = None
+    best_vn_path: Path | None = None
+
+    # For raw-pixel CNN use GPU automatically; for tiny 34-D / 16-D MLP default auto -> cpu (faster & warning-free)
+    resolved_device = (
+        ("auto" if is_raw_pixel_cnn else "cpu")
+        if device == "auto"
+        else device
+    )
+
+    try:
+        if resume_path is not None:
+            resume_kwargs: dict[str, Any] = {}
+            for key in ("n_steps", "batch_size", "n_epochs", "ent_coef", "clip_range", "learning_rate"):
+                if key in ppo_kwargs:
+                    resume_kwargs[key] = ppo_kwargs[key]
+            model = PPO.load(
+                str(resume_path),
+                env=vec_env,
+                device=resolved_device,
+                tensorboard_log=str(tb_dir) if enable_tensorboard else None,
+                **resume_kwargs,
+            )
+            model.verbose = int(verbose)
+            if reset_log_std and hasattr(model.policy, "log_std"):
+                with torch.no_grad():
+                    model.policy.log_std.fill_(float(log_std_init))
+            logger.info("Resumed Jalur-2 PPO weights from %s (reset_log_std=%s)", resume_path, reset_log_std)
+        else:
+            policy_type = "MultiInputPolicy" if is_raw_pixel_cnn else "MlpPolicy"
+            model = PPO(
+                policy=policy_type,
+                env=vec_env,
+                seed=active_seed,
+                device=resolved_device,
+                tensorboard_log=str(tb_dir) if enable_tensorboard else None,
+                verbose=int(verbose),
+                **ppo_kwargs,
+            )
+            if init_throttle_bias and hasattr(model.policy, "action_net"):
+                # Slight positive throttle offset on ground takeoff so episode 1 lifts cleanly off z=0
+                init_thr_bias = (
+                    min(0.8, hover_throttle_action + 0.08)
+                    if active_env_cfg.takeoff_from_ground
+                    else hover_throttle_action
+                )
+                with torch.no_grad():
+                    model.policy.action_net.weight.mul_(0.1)
+                    if (
+                        model.policy.action_net.bias is not None
+                        and model.policy.action_net.bias.numel() >= 4
+                    ):
+                        model.policy.action_net.bias.zero_()
+                        model.policy.action_net.bias[3] = init_thr_bias
+
+        reward_cb = RewardComponentsCallback()
+        callbacks: list[Any] = [reward_cb, LiveCheckpointCallback(ckpt_dir / "_live_latest")]
+        active_eval_freq = (
+            int(eval_freq)
+            if eval_freq is not None
+            else (8_192 if total_timesteps >= 8_192 else 0)
+        )
+        best_cb: BestVisualPolicyEvalCallback | None = None
+        if active_eval_freq > 0:
+            best_cb = BestVisualPolicyEvalCallback(
+                project_root=root,
+                env_config=active_env_cfg,
+                best_checkpoint_stem=best_stem,
+                eval_freq_timesteps=active_eval_freq,
+                n_eval_episodes=4,
+                base_seed=2000,
+                verbose=int(verbose),
+            )
+            callbacks.append(best_cb)
+
+        logger.info(
+            "Starting Jalur-2 PPO training: run_id=%s | mode=%s | task=%s | timesteps=%d | n_envs=%d | "
+            "high_fidelity=%s | analog=%s | latency=%.1fms | device=%s",
+            run_id,
+            active_env_cfg.observation_mode,
+            active_env_cfg.task,
+            total_timesteps,
+            n_envs,
+            active_env_cfg.high_fidelity_physics,
+            active_env_cfg.analog_effects_enabled,
+            latency_ms,
+            model.device,
+        )
+        model.learn(
+            total_timesteps=int(total_timesteps),
+            callback=CallbackList(callbacks),
+            tb_log_name=run_id,
+        )
+
+        model.save(str(checkpoint_stem))
+        checkpoint_path = checkpoint_stem.with_suffix(".zip")
+        if isinstance(vec_env, VecNormalize) and vec_env.norm_obs:
+            vecnorm_path = checkpoint_stem.with_name(f"{checkpoint_stem.name}_vecnormalize.pkl")
+            vec_env.save(str(vecnorm_path))
+        if best_cb is not None:
+            best_ckpt_path = best_cb.best_checkpoint_path
+            best_vn_path = best_cb.best_vecnormalize_path
+
+        all_rows: list[dict[str, Any]] = list(reward_cb.history)
+        if best_cb is not None:
+            all_rows.extend(best_cb.history)
+        all_rows.sort(key=lambda r: float(r.get("timesteps", 0.0)))
+        metrics_csv_path = write_metrics_csv(all_rows, logs_dir / f"{run_id}_metrics.csv")
+        plot_path = plot_training_history(
+            all_rows,
+            output_path=plots_dir / f"{run_id}_training_curves.png",
+            title=f"Air65 II Visual+MAVLink PPO — {run_id}",
+        )
+    finally:
+        vec_env.close()
+
+    logger.info(
+        "Saved Jalur-2 PPO run %s | ckpt=%s | best=%s | plot=%s | csv=%s",
+        run_id,
+        checkpoint_path,
+        best_ckpt_path,
+        plot_path,
+        metrics_csv_path,
+    )
+    return VisualPPOTrainResult(
+        experiment_name=rl_cfg.experiment_name,
+        run_id=run_id,
+        observation_mode=active_env_cfg.observation_mode,
+        checkpoint_path=checkpoint_path,
+        vecnormalize_path=vecnorm_path,
+        best_checkpoint_path=best_ckpt_path,
+        best_vecnormalize_path=best_vn_path,
+        snapshot_path=snapshot_path,
+        metrics_csv_path=metrics_csv_path,
+        plot_path=plot_path,
+        total_timesteps=int(total_timesteps),
+        seed=active_seed,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Train Jalur-2 PPO strictly through MAVLink 20 Hz + FPV Camera + Virtual RC 100 Hz."
+    )
+    parser.add_argument(
+        "--project-root",
+        type=Path,
+        default=Path(__file__).resolve().parents[3],
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("gate_detector_240p", "telemetry_plus_video", "telemetry_only"),
+        default="gate_detector_240p",
+        help="Observation mode: gate_detector_240p (Opsi B, default), telemetry_plus_video (Opsi A CNN), or telemetry_only.",
+    )
+    parser.add_argument(
+        "--task",
+        choices=("gate_race", "hover"),
+        default="gate_race",
+        help="RL flight task: gate_race (4-gate loop + soft landing, default) or hover.",
+    )
+    parser.add_argument(
+        "--target-laps",
+        type=int,
+        default=1,
+        help="Laps before soft landing on launch pad (default 1 = 4 gates then land with 0 crash; 0 = endless loop).",
+    )
+    parser.add_argument(
+        "--yolo-weights",
+        type=Path,
+        default=None,
+        help="Optional Ultralytics YOLO .pt weights for gate_detector_240p (default: fast OpenCV HSV gate detector).",
+    )
+    parser.add_argument("--config", type=Path, default=None)
+    parser.add_argument("--timesteps", type=int, default=80_000)
+    parser.add_argument("--n-envs", type=int, default=4)
+    parser.add_argument("--eval-freq", type=int, default=8_192)
+    parser.add_argument("--width", type=int, default=320, help="FPV camera width in pixels (default 320 for 240p).")
+    parser.add_argument("--height", type=int, default=240, help="FPV camera height in pixels (default 240 for 240p).")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--no-high-fidelity",
+        action="store_true",
+        help="Use Level-1 static motor physics instead of Level-3 dynamic motor+aero.",
+    )
+    parser.add_argument(
+        "--air-spawn",
+        action="store_true",
+        help="Spawn mid-air around target altitude instead of taking off from z=0 ground.",
+    )
+    parser.add_argument(
+        "--analog-effects",
+        action="store_true",
+        help="Enable analog FPV noise, scanlines, brightness drift, and RF interference.",
+    )
+    parser.add_argument(
+        "--latency-ms",
+        type=float,
+        default=0.0,
+        help="Simulated transport latency [ms] applied to virtual MAVLink/video links.",
+    )
+    parser.add_argument(
+        "--resume",
+        type=Path,
+        default=None,
+        help="Optional existing Jalur-2 PPO .zip checkpoint to continue/fine-tune from.",
+    )
+    parser.add_argument(
+        "--reset-std",
+        action="store_true",
+        help="When resuming from a hover checkpoint into gate_race, reset policy action log_std for exploration.",
+    )
+    parser.add_argument("--device", type=str, default="auto")
+    parser.add_argument(
+        "--no-subproc",
+        action="store_true",
+        help="Force DummyVecEnv instead of SubprocVecEnv.",
+    )
+    parser.add_argument("--verbose", type=int, default=1)
+    args = parser.parse_args(argv)
+
+    train_visual_ppo(
+        project_root=args.project_root,
+        rl_config_path=args.config,
+        observation_mode=args.mode,
+        task=args.task,
+        target_laps=args.target_laps,
+        yolo_weights_path=args.yolo_weights,
+        total_timesteps=args.timesteps,
+        n_envs=args.n_envs,
+        seed=args.seed,
+        high_fidelity=not args.no_high_fidelity,
+        takeoff_from_ground=not args.air_spawn,
+        image_width=args.width,
+        image_height=args.height,
+        analog_effects=args.analog_effects,
+        latency_ms=args.latency_ms,
+        use_subproc=not args.no_subproc,
+        eval_freq=args.eval_freq,
+        resume_checkpoint=args.resume,
+        reset_log_std=args.reset_std,
+        device=args.device,
+        verbose=args.verbose,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

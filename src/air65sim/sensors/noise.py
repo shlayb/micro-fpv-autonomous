@@ -1,0 +1,99 @@
+"""Configurable deterministic sensor imperfection primitives (Phase 4).
+
+Provides bias, scale error, Gaussian white noise, uniform quantization, and
+discrete sample-delay FIFO latency driven strictly by an explicit
+`np.random.Generator` (never global RNG state) so sensor traces are reproducible.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+from air65sim.data.provenance import ProvenanceStatus
+
+
+@dataclass(frozen=True)
+class AxisNoiseModelConfig:
+    """Configurable 3-axis sensor noise, bias, scale, quantization, and latency parameters.
+
+    All default values are provisional (`status = ProvenanceStatus.ESTIMATED`) until
+    measured on the target physical Matrix 1S 5IN1 II gyro revision (PRD Section 39).
+    """
+
+    bias: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    noise_std: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    scale_error: tuple[float, float, float] = (0.0, 0.0, 0.0)  # fractional: 0.01 = +1%
+    quantization_lsb: float = 0.0  # <= 0 disables quantization
+    latency_samples: int = 0
+    status: ProvenanceStatus = ProvenanceStatus.ESTIMATED
+    notes: str = (
+        "Provisional sensor noise/bias/latency parameters pending static and dynamic "
+        "hardware IMU logging on the unit's specific gyro chip (PRD Section 39)."
+    )
+
+    def __post_init__(self) -> None:
+        if any(s < 0.0 for s in self.noise_std):
+            raise ValueError(f"noise_std entries must be non-negative, got {self.noise_std!r}.")
+        if self.quantization_lsb < 0.0:
+            raise ValueError(f"quantization_lsb must be non-negative, got {self.quantization_lsb!r}.")
+        if self.latency_samples < 0:
+            raise ValueError(f"latency_samples must be non-negative, got {self.latency_samples!r}.")
+
+
+class ThreeAxisSensorChannel:
+    """Applies scale, bias, Gaussian noise, quantization, and sample-delay latency."""
+
+    def __init__(
+        self,
+        config: AxisNoiseModelConfig,
+        *,
+        rng: np.random.Generator | None = None,
+    ) -> None:
+        self.config = config
+        self._rng = rng if rng is not None else np.random.default_rng(0)
+        self._bias = np.array(config.bias, dtype=np.float64)
+        self._noise_std = np.array(config.noise_std, dtype=np.float64)
+        self._scale = 1.0 + np.array(config.scale_error, dtype=np.float64)
+        self._has_noise: bool = bool(np.any(self._noise_std > 0.0))
+        self._lsb: float = config.quantization_lsb
+        self._latency: int = config.latency_samples
+        self._delay_line: deque[NDArray[np.float64]] = deque()
+
+    def reset(
+        self,
+        initial_value: ArrayLike = (0.0, 0.0, 0.0),
+        *,
+        rng: np.random.Generator | None = None,
+    ) -> None:
+        """Clear latency buffer and optionally rebind RNG for deterministic resets."""
+        if rng is not None:
+            self._rng = rng
+        self._delay_line.clear()
+        init = np.array(initial_value, dtype=np.float64, copy=True)
+        for _ in range(self._latency):
+            self._delay_line.append(init.copy())
+
+    def corrupt(self, true_vec3: ArrayLike) -> NDArray[np.float64]:
+        """Apply imperfections and discrete FIFO latency to a true 3-vector measurement."""
+        v = np.asarray(true_vec3, dtype=np.float64)
+        if v.shape != (3,):
+            raise ValueError(f"Expected 3-vector, got shape {v.shape}.")
+
+        measured = self._scale * v + self._bias
+        if self._has_noise:
+            measured = measured + self._rng.normal(loc=0.0, scale=self._noise_std)
+
+        if self._lsb > 0.0:
+            measured = np.round(measured / self._lsb) * self._lsb
+
+        if self._latency == 0:
+            return measured
+
+        self._delay_line.append(measured)
+        if len(self._delay_line) > self._latency:
+            return self._delay_line.popleft()
+        return self._delay_line[0].copy()

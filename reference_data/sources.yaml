@@ -1,0 +1,148 @@
+# Master source registry for BETAFPV Air65 II simulator reference data.
+# All URLs and access dates match PROMPT_AND_PRD.md (v0.2-draft), Section 36, Section 37, and Appendix A.
+
+schema_version: "0.2"
+prd_version: "0.2-draft"
+default_retrieved_at: "2026-12-06"
+
+hardware_sources:
+  air65_ii_product_page:
+    name: "BETAFPV Air65 II Brushless Whoop Quadcopter Product Page"
+    url: "https://betafpv.com/collections/air-series/products/air65-ii-brushless-whoop-quadcopter"
+    source_type: "official_vendor_product_page"
+    status: "vendor_spec"
+    retrieved_at: "2026-12-06"
+    covers:
+      - "Air65 II variants (Champion, Racing, Freestyle)"
+      - "Listed aircraft masses (16.6 g / 17.7 g / 17.8 g)"
+      - "Wheelbase (65 mm), motors, stock propellers, frames, FC, RX, C03 camera, VTX, BT2.0"
+      - "Champion advertised TWR 6.3:1"
+
+  motors_0702_2026_product_page:
+    name: "BETAFPV 0702 Brushless Motors (2026) Product Page"
+    url: "https://betafpv.com/products/0702-brushless-motors-2026"
+    source_type: "official_vendor_product_page"
+    status: "vendor_spec"
+    retrieved_at: "2026-12-06"
+    covers:
+      - "KV ratings (36000 / 30000 / 25000)"
+      - "Listed max power (27.53 W / 23.30 W / 15.01 W) and max current (7.17 A / 6.03 A / 3.86 A)"
+      - "Bearings, stator lamination, shaft dimensions, wire, connector, mounting"
+    notes: "Product table displays 1.59 g and 1.50 g weights without explicit per-variant column mapping; motor mass per variant remains unknown."
+
+  motors_0702_2026_load_chart:
+    name: "BETAFPV 0702 Brushless Motors (2026) Official Load Performance Chart Image"
+    url: "https://cdn.shopify.com/s/files/1/1778/6615/files/0702_Brushless_Motors_2026_load_performance.jpg?v=1769068827"
+    source_type: "official_vendor_test_chart"
+    status: "vendor_test_sample"
+    retrieved_at: "2026-12-06"
+    covers:
+      - "27 static bench datapoints (9 throttle points 20%..100% for Champion, Racing, Freestyle)"
+    notes: "All three variants tested with GF1207 3-blade; chart notes 'the above data represents the test samples only'."
+
+  matrix_1s_5in1_ii_fc:
+    name: "BETAFPV Matrix 1S 5IN1 II Brushless Flight Controller Product Page"
+    url: "https://betafpv.com/collections/brushless-flight-controller/products/matrix-1s-5in1-ii-brushless-flight-controller"
+    source_type: "official_vendor_product_page"
+    status: "vendor_spec"
+    retrieved_at: "2026-12-06"
+    covers:
+      - "MCU STM32G473CEU6 (vendor writes STM32G473C EU6)"
+      - "Gyro variants (ICM42688P, ICM42622, BMI270, LSM6DSK320X)"
+      - "16 MB Blackbox, BEC 5 V / 3 A, UART1-4, ESC 12 A cont / 18 A peak, Bluejay BB51 A_X_5_96KHz_V0.19.hex"
+      - "DShot300 / DShot600, Serial ELRS 2.4 GHz, VTX 5.8 GHz up to 400 mW"
+      - "FC weights (4.1 +- 0.1 g solder-free; 3.76 g solder-required) and mounting (26x26 mm listing)"
+
+  lava_ii_1s_battery:
+    name: "BETAFPV LAVA II 1S 320 mAh 95C LiHV Battery Product Page"
+    url: "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery"
+    source_type: "official_vendor_product_page"
+    status: "vendor_spec"
+    retrieved_at: "2026-12-06"
+    covers:
+      - "Chemistry LiHV, 1S, 320 mAh, 8.2 g, 64x10x6 mm, 1.22 Wh, max 4.35 V, storage 3.85 V, 95C, BT2.0"
+
+  air65_champion_frame:
+    name: "BETAFPV Air65 Champion Brushless Whoop Frame Product Page"
+    url: "https://betafpv.com/products/air65-champion-brushless-whoop-frame"
+    source_type: "official_vendor_product_page"
+    status: "vendor_spec"
+    retrieved_at: "2026-12-06"
+    covers:
+      - "PP material, 2.20 g, 65 mm wheelbase, 82.6x82.6x13.2 mm, 33 mm duct diameter, 3.8 mm duct height, M1.4x2 mm screws"
+
+  air65_ii_frame:
+    name: "BETAFPV Air65 II Brushless Whoop Frame Product Page"
+    url: "https://betafpv.com/products/air65-ii-brushless-whoop-frame"
+    source_type: "official_vendor_product_page"
+    status: "vendor_spec"
+    retrieved_at: "2026-12-06"
+    covers:
+      - "PP material, 2.65 g, 65 mm wheelbase, 82.6x82.6x15.1 mm, 33 mm duct diameter, 3.8 mm duct height, M1.4x3 mm screws"
+    notes: "Vendor claims +5% thrust vs prior Air65 frame; NOT automatically applied to propulsion tables."
+
+  air65_ii_cli_support_article:
+    name: "BETAFPV Support Article: CLI and Firmware for Air65 II"
+    url: "https://support.betafpv.com/hc/en-us/articles/54654422544409-CLI-and-Firmware-for-Air65-II"
+    source_type: "official_vendor_support_article"
+    status: "vendor_spec"
+    source_date: "2026-05-26"
+    retrieved_at: "2026-12-06"
+    covers:
+      - "Revision-specific official firmware and CLI references; gyro compatibility warnings"
+
+  air65_champion_cli_official:
+    name: "Air65 II Champion Official CLI (2026.6.0-alpha, 15 May 2026)"
+    url: "https://support.betafpv.com/hc/article_attachments/58300183112217"
+    source_type: "official_vendor_cli_dump"
+    status: "vendor_spec"
+    source_date: "2026-05-15"
+    retrieved_at: "2026-12-06"
+    notes: "Reference only; simulator does NOT execute Betaflight firmware or copy CLI PID gains directly as SI gains."
+
+  air65_racing_cli_official:
+    name: "Air65 II Racing Official CLI (2026.6.0, 20 May 2026)"
+    url: "https://support.betafpv.com/hc/article_attachments/58300189265433"
+    source_type: "official_vendor_cli_dump"
+    status: "vendor_spec"
+    source_date: "2026-05-20"
+    retrieved_at: "2026-12-06"
+
+  air65_freestyle_cli_official:
+    name: "Air65 II Freestyle Official CLI (2026.6.0, 15 May 2026)"
+    url: "https://support.betafpv.com/hc/article_attachments/58300171193113"
+    source_type: "official_vendor_cli_dump"
+    status: "vendor_spec"
+    source_date: "2026-05-15"
+    retrieved_at: "2026-12-06"
+
+  intofpv_champion_cli_mirror:
+    name: "Community Forum Mirror (intofpv) — Air65 II Champion CLI diff (Betaflight 4.5.3)"
+    url: null
+    source_type: "community_mirror"
+    status: "community_sourced"
+    retrieved_at: "2026-12-07"
+    notes: "Unverified against official BETAFPV CLI attachment; firmware header 4.5.3 differs from official 2026.6.0-alpha. Source of pid_process_denom=2 used with assumed 8 kHz gyro ODR to derive 4,000 Hz controller rate (status: derived+assumed)."
+
+software_references:
+  betaflight_github:
+    name: "Betaflight GitHub (Reference Only — GPL-3.0, NOT runtime dependency)"
+    url: "https://github.com/betaflight/betaflight"
+  betaflight_pid_guide:
+    name: "Betaflight PID Tuning Guide"
+    url: "https://betaflight.com/docs/wiki/guides/current/PID-Tuning-Guide"
+  rotorpy:
+    name: "RotorPy Multirotor Simulation (Reference Only)"
+    url: "https://github.com/spencerfolk/rotorpy"
+  gym_pybullet_drones:
+    name: "gym-pybullet-drones (RL Interface Reference Only — PyBullet NOT used)"
+    url: "https://github.com/learnsyslab/gym-pybullet-drones"
+  panda3d_manual:
+    name: "Panda3D Python Manual"
+    url: "https://docs.panda3d.org/1.10/python/index"
+  gymnasium_api:
+    name: "Gymnasium Env API"
+    url: "https://gymnasium.farama.org/main/api/env/"
+  stable_baselines3_ppo:
+    name: "Stable-Baselines3 PPO Documentation"
+    url: "https://stable-baselines3.readthedocs.io/en/master/modules/ppo.html"

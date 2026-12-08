@@ -1,0 +1,94 @@
+# Python Betaflight-inspired Controller Profile — Air65 II Champion
+# Source: PROMPT_AND_PRD.md (v0.2-draft), Sections 11, 18, 20.2, 29
+
+vehicle_id: "air65_champion"
+implementation_label: "betaflight-inspired"
+is_bit_exact_betaflight: false
+fidelity_statement: >-
+  In-project Python ACRO/rate flight controller inspired by public Betaflight
+  documentation and BETAFPV CLI settings. NOT original Betaflight firmware and
+  NOT a bit-exact Betaflight emulation. Published CLI PID numbers are stored
+  separately in reference_data/controller_reference_champion.yaml and are NOT
+  copied directly as SI gains.
+reference_cli_file: "reference_data/controller_reference_champion.yaml"
+reference_cli_url: "https://support.betafpv.com/hc/article_attachments/58300183112217"
+
+rc_input:
+  convention: "rc_standard_1000_2000_us"
+  min_us: 1000.0
+  center_us: 1500.0
+  max_us: 2000.0
+  throttle_zero_us: 1000.0
+  channels: ["roll", "pitch", "yaw", "throttle"]
+
+rates:
+  curve_type: "actual"
+  roll_center_deg_s: 70.0
+  roll_max_deg_s: 670.0
+  roll_expo: 0.0
+  pitch_center_deg_s: 70.0
+  pitch_max_deg_s: 670.0
+  pitch_expo: 0.0
+  yaw_center_deg_s: 70.0
+  yaw_max_deg_s: 500.0
+  yaw_expo: 0.0
+
+filters:
+  gyro_pt1_cutoff_hz: 0.0
+  gyro_biquad_cutoff_hz: 550.0
+  gyro_notch_center_hz: 0.0
+  gyro_notch_q: 4.0
+  dterm_pt1_cutoff_hz: 120.0
+  dterm_biquad_cutoff_hz: 0.0
+
+mixer:
+  idle_command: 0.0
+  max_command: 1.0
+  airmode: true
+
+python_tuning:
+  roll_kp:
+    value: 0.015
+    unit: "motor_cmd/(rad/s)"
+    status: "estimated"
+    notes: "Provisional Phase 3 SI-scaled Python roll P gain (~90 rad/s rate bandwidth on provisional I_xx=6.63e-6 kg*m^2); strictly separate from Betaflight CLI integer 33."
+  roll_ki:
+    value: 0.025
+    unit: "motor_cmd/rad"
+    status: "estimated"
+    notes: "Provisional Phase 3 SI-scaled Python roll I gain (critically damped step settling); separate from Betaflight CLI integer 57."
+  roll_kd:
+    value: 0.00020
+    unit: "motor_cmd/(rad/s^2)"
+    status: "estimated"
+    notes: "Provisional Phase 3 SI-scaled Python roll D gain (derivative-on-measurement with 120 Hz PT1 D-term LPF); separate from CLI integer 21."
+  pitch_kp:
+    value: 0.020
+    unit: "motor_cmd/(rad/s)"
+    status: "estimated"
+    notes: "Provisional Phase 3 SI-scaled Python pitch P gain (scaled for provisional I_yy=9.43e-6 kg*m^2); separate from CLI integer 35."
+  pitch_ki:
+    value: 0.030
+    unit: "motor_cmd/rad"
+    status: "estimated"
+    notes: "Provisional Phase 3 SI-scaled Python pitch I gain; separate from CLI integer 59."
+  pitch_kd:
+    value: 0.00025
+    unit: "motor_cmd/(rad/s^2)"
+    status: "estimated"
+    notes: "Provisional Phase 3 SI-scaled Python pitch D gain; separate from CLI integer 23."
+  yaw_kp:
+    value: 0.080
+    unit: "motor_cmd/(rad/s)"
+    status: "estimated"
+    notes: "Provisional Phase 3 SI-scaled Python yaw P gain (pending measured propeller kQ); separate from CLI integer 33."
+  yaw_ki:
+    value: 0.200
+    unit: "motor_cmd/rad"
+    status: "estimated"
+    notes: "Provisional Phase 3 SI-scaled Python yaw I gain (pending measured kQ); separate from CLI integer 57."
+  yaw_kd:
+    value: 0.0
+    unit: "motor_cmd/(rad/s^2)"
+    status: "estimated"
+    notes: "Zero yaw D-term matching typical whoop rate tuning; separate from CLI."

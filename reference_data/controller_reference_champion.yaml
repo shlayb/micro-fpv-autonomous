@@ -1,0 +1,68 @@
+# Published Betaflight CLI Reference for Air65 II Champion
+# Source: PROMPT_AND_PRD.md (v0.2-draft), Section 11.1 and Section 11.1.1
+#
+# IMPORTANT FIDELITY NOTICE:
+# This file records published Betaflight CLI values strictly as a reference.
+# The simulator does NOT execute Betaflight firmware or SITL, and these CLI PID
+# numbers MUST NOT be copied directly as SI gains into the Python controller.
+
+controller_reference_id: "air65_champion_cli_reference"
+firmware_header: "Betaflight STM32G47X (G473) 2026.6.0-alpha, 15 May 2026"
+board_name: "BETAFPVG473_V2"
+profile_name: "GF 1207"
+source_name: "BETAFPV Air65 II Champion Official CLI (2026.6.0, 15 May 2026)"
+source_url: "https://support.betafpv.com/hc/article_attachments/58300183112217"
+source_date: "2026-05-15"
+retrieved_at: "2026-12-06"
+status: "vendor_spec"
+
+published_cli_parameters:
+  gyro_lpf2_static_hz: 550
+  dyn_notch_count: 1
+  dyn_notch_q: 400
+  dyn_notch_min_hz: 120
+  dyn_notch_max_hz: 400
+  dshot_bidir: true
+  motor_pwm_protocol: "DSHOT300"
+  motor_poles: 12
+  align_board_yaw_deg: -135
+  simplified_gyro_filter_multiplier: 110
+  pid_cli_units:
+    roll: { p: 33, i: 57, d: 21, f: 40 }
+    pitch: { p: 35, i: 59, d: 23, f: 42 }
+    yaw: { p: 33, i: 57, d: null, f: 40 }
+  anti_gravity_gain: 60
+  throttle_boost: 0
+  thr_mid: 28
+  thr_expo: 35
+  thr_hover: 22
+  super_rate:
+    roll: 58
+    pitch: 58
+    yaw: 50
+  tpa_rate: 60
+  tpa_breakpoint_us: 1180
+  dyn_idle_min_rpm_x100: 30
+
+community_mirror_supplement:
+  source_name: "intofpv community forum CLI diff mirror"
+  firmware_header: "Betaflight / STM32G47X (SG47) 4.5.3"
+  status: "community_sourced"
+  verified_against_official_file: false
+  retrieved_at: "2026-12-07"
+  parameters:
+    gyro_lpf1_static_hz: 0
+    gyro_lpf2_static_hz: 550
+    gyro_lpf1_dyn_min_hz: 0
+    gyro_lpf1_dyn_max_hz: 550
+    pid_process_denom: 2
+  timing_assumption_chain:
+    assumed_gyro_variant: "ICM42688P"
+    assumed_gyro_odr_hz: 8000
+    derived_controller_loop_hz: 4000
+    derived_status: "derived+assumed"
+    notes: >-
+      Mirror dump omits looptime and gyro_use_32khz, and its firmware header (4.5.3)
+      differs from the official 2026.6.0-alpha CLI attachment. Must be re-verified
+      against the official CLI file and the unit's actual gyro revision before
+      claiming hardware timing fidelity.

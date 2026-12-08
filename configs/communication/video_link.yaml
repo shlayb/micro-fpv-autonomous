@@ -1,0 +1,28 @@
+# Virtual FPV Video Link Configuration (Addendum v0.3, Sections 6, 7 & 18)
+# Baseline software design choices — NOT measured physical 5.8 GHz VTX/C03 specs.
+
+video:
+  enabled: true
+  capture_rate_hz: 60.0
+  output_resolution: [320, 240]
+  color_order: RGB
+  stale_timeout_ms: 100.0
+  status: design_choice
+  notes: >
+    Image-domain analog FPV approximation and virtual video transport model.
+    Not a physical 5.8 GHz RF waveform simulation.
+  link:
+    latency_ms: 0.0
+    jitter_ms: 0.0
+    frame_drop_probability: 0.0
+    bandwidth_bytes_per_s: 0.0
+    max_queue_frames: 2
+    drop_old_frames: true
+    seed: 202
+  analog_effects:
+    enabled: false
+    noise_level: 0.0
+    brightness_variation: 0.0
+    interference_level: 0.0
+    scanline_strength: 0.0
+    seed: 203

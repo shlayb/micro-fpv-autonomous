@@ -1,0 +1,1022 @@
+{
+  "configs": {
+    "controller": {
+      "fidelity_statement": "In-project Python ACRO/rate flight controller inspired by public Betaflight documentation and BETAFPV CLI settings. NOT original Betaflight firmware and NOT a bit-exact Betaflight emulation. Published CLI PID numbers are stored separately in reference_data/controller_reference_champion.yaml and are NOT copied directly as SI gains.",
+      "filters": {
+        "dterm_biquad_cutoff_hz": 0.0,
+        "dterm_pt1_cutoff_hz": 120.0,
+        "gyro_biquad_cutoff_hz": 550.0,
+        "gyro_notch_center_hz": 0.0,
+        "gyro_notch_q": 4.0,
+        "gyro_pt1_cutoff_hz": 0.0
+      },
+      "implementation_label": "betaflight-inspired",
+      "is_bit_exact_betaflight": false,
+      "mixer": {
+        "airmode": true,
+        "idle_command": 0.0,
+        "max_command": 1.0
+      },
+      "python_tuning": {
+        "pitch_kd": {
+          "notes": "Provisional Phase 3 SI-scaled Python pitch D gain; separate from CLI integer 23.",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "estimated",
+          "uncertainty": null,
+          "unit": "motor_cmd/(rad/s^2)",
+          "value": 0.00025
+        },
+        "pitch_ki": {
+          "notes": "Provisional Phase 3 SI-scaled Python pitch I gain; separate from CLI integer 59.",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "estimated",
+          "uncertainty": null,
+          "unit": "motor_cmd/rad",
+          "value": 0.03
+        },
+        "pitch_kp": {
+          "notes": "Provisional Phase 3 SI-scaled Python pitch P gain (scaled for provisional I_yy=9.43e-6 kg*m^2); separate from CLI integer 35.",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "estimated",
+          "uncertainty": null,
+          "unit": "motor_cmd/(rad/s)",
+          "value": 0.02
+        },
+        "roll_kd": {
+          "notes": "Provisional Phase 3 SI-scaled Python roll D gain (derivative-on-measurement with 120 Hz PT1 D-term LPF); separate from CLI integer 21.",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "estimated",
+          "uncertainty": null,
+          "unit": "motor_cmd/(rad/s^2)",
+          "value": 0.0002
+        },
+        "roll_ki": {
+          "notes": "Provisional Phase 3 SI-scaled Python roll I gain (critically damped step settling); separate from Betaflight CLI integer 57.",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "estimated",
+          "uncertainty": null,
+          "unit": "motor_cmd/rad",
+          "value": 0.025
+        },
+        "roll_kp": {
+          "notes": "Provisional Phase 3 SI-scaled Python roll P gain (~90 rad/s rate bandwidth on provisional I_xx=6.63e-6 kg*m^2); strictly separate from Betaflight CLI integer 33.",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "estimated",
+          "uncertainty": null,
+          "unit": "motor_cmd/(rad/s)",
+          "value": 0.015
+        },
+        "yaw_kd": {
+          "notes": "Zero yaw D-term matching typical whoop rate tuning; separate from CLI.",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "estimated",
+          "uncertainty": null,
+          "unit": "motor_cmd/(rad/s^2)",
+          "value": 0.0
+        },
+        "yaw_ki": {
+          "notes": "Provisional Phase 3 SI-scaled Python yaw I gain (pending measured kQ); separate from CLI integer 57.",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "estimated",
+          "uncertainty": null,
+          "unit": "motor_cmd/rad",
+          "value": 0.2
+        },
+        "yaw_kp": {
+          "notes": "Provisional Phase 3 SI-scaled Python yaw P gain (pending measured propeller kQ); separate from CLI integer 33.",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "estimated",
+          "uncertainty": null,
+          "unit": "motor_cmd/(rad/s)",
+          "value": 0.08
+        }
+      },
+      "rates": {
+        "curve_type": "actual",
+        "pitch_center_deg_s": 70.0,
+        "pitch_expo": 0.0,
+        "pitch_max_deg_s": 670.0,
+        "roll_center_deg_s": 70.0,
+        "roll_expo": 0.0,
+        "roll_max_deg_s": 670.0,
+        "yaw_center_deg_s": 70.0,
+        "yaw_expo": 0.0,
+        "yaw_max_deg_s": 500.0
+      },
+      "rc_input": {
+        "center_us": 1500.0,
+        "channels": [
+          "roll",
+          "pitch",
+          "yaw",
+          "throttle"
+        ],
+        "convention": "rc_standard_1000_2000_us",
+        "max_us": 2000.0,
+        "min_us": 1000.0,
+        "throttle_zero_us": 1000.0
+      },
+      "reference_cli_file": "reference_data/controller_reference_champion.yaml",
+      "reference_cli_url": "https://support.betafpv.com/hc/article_attachments/58300183112217",
+      "vehicle_id": "air65_champion"
+    },
+    "ecosystem_env": {
+      "analog_brightness_variation": 0.0,
+      "analog_effects_enabled": false,
+      "analog_interference_level": 0.0,
+      "analog_noise_level": 0.0,
+      "analog_scanline_strength": 0.0,
+      "arena_half_extent_xy_m": 2.35,
+      "arena_max_z_m": 2.8,
+      "camera_tilt_deg": 15.0,
+      "crash_z_m": 0.05,
+      "frame_stack": 3,
+      "hfov_deg": 115.0,
+      "high_fidelity_physics": true,
+      "hover_success_radius_m": 0.45,
+      "image_height": 48,
+      "image_width": 64,
+      "init_pos_noise_m": 0.14,
+      "init_tilt_noise_rad": 0.1,
+      "init_vel_noise_m_s": 0.12,
+      "init_yaw_noise_rad": 0.16,
+      "liftoff_altitude_m": 0.2,
+      "mavlink_latency_ms": 0.0,
+      "max_episode_steps": 120,
+      "min_upright_cos": 0.25,
+      "observation_mode": "telemetry_plus_video",
+      "policy_rate_hz": 20.0,
+      "randomize_init": true,
+      "rc_latency_ms": 0.0,
+      "rc_update_rate_hz": 100.0,
+      "reward": {
+        "action_smoothness_l1_weight": 0.25,
+        "action_smoothness_weight": 0.45,
+        "alive_bonus": 0.65,
+        "crash_penalty": -100.0,
+        "pos_decay_rate": 2.0,
+        "pos_weight": 2.5,
+        "rate_penalty_weight": 0.012,
+        "throttle_smoothness_multiplier": 1.5,
+        "upright_weight": 0.7,
+        "vel_penalty_weight": 0.12
+      },
+      "takeoff_from_ground": true,
+      "takeoff_grace_s": 1.5,
+      "target_position_w": [
+        0.0,
+        0.0,
+        0.9
+      ],
+      "target_yaw_rad": 1.5707963267948966,
+      "vehicle_name": "air65_champion",
+      "video_latency_ms": 0.0,
+      "yaw_alignment_weight": 0.35
+    },
+    "rl": {
+      "action_space": {
+        "channels": [
+          "roll",
+          "pitch",
+          "yaw",
+          "throttle"
+        ],
+        "high": 1.0,
+        "low": -1.0,
+        "rc_mapping_convention": "rc_standard_1000_2000_us",
+        "shape": [
+          4
+        ],
+        "space_type": "Box"
+      },
+      "algorithm": "PPO",
+      "controller_config": "configs/controller/air65_champion.yaml",
+      "experiment_name": "ppo_telemetry_video_champion",
+      "headless_required": true,
+      "observation_stage": "stage3_visual_fpv",
+      "ppo_hyperparameters": {
+        "activation": "tanh",
+        "batch_size": 64,
+        "clip_range": 0.2,
+        "ent_coef": 0.001,
+        "gae_lambda": 0.95,
+        "gamma": 0.99,
+        "init_throttle_bias_to_hover": true,
+        "learning_rate": 0.00025,
+        "log_std_init": -1.2,
+        "lr_end": 1.5e-05,
+        "max_grad_norm": 0.5,
+        "n_epochs": 8,
+        "n_steps": 1024,
+        "net_arch": [
+          128,
+          128
+        ]
+      },
+      "rl_action_hz": 20.0,
+      "seed": 42,
+      "vehicle_config": "configs/vehicles/air65_champion.yaml"
+    },
+    "simulation": {
+      "coordinates": {
+        "angular_rate_unit": "rad/s",
+        "angular_unit": "rad",
+        "body_axes": "+X Forward, +Y Left, +Z Up (right-handed)",
+        "body_frame": "FLU",
+        "internal_units": "SI",
+        "quaternion_order": "wxyz",
+        "world_axes": "+X East, +Y North, +Z Up (right-handed)",
+        "world_frame": "ENU"
+      },
+      "fidelity_mode": "low_fidelity_estimated",
+      "gravity_m_s2": {
+        "notes": "Standard gravity constant used for SI force and gf<->N conversion.",
+        "retrieved_at": "2026-12-06",
+        "source_date": null,
+        "source_name": "ISO 80000-3 Standard Gravity (PRD Section 7.6)",
+        "source_url": null,
+        "status": "vendor_spec",
+        "uncertainty": null,
+        "unit": "m/s^2",
+        "value": 9.80665
+      },
+      "headless": true,
+      "seed": 42,
+      "timing": {
+        "convergence_test_hz": [
+          2000.0,
+          5000.0,
+          10000.0,
+          20000.0
+        ],
+        "physics_hz": {
+          "notes": "Raised from 1,000 Hz draft to 10,000 Hz (dt = 0.1 ms) because Air65 II Champion motor reaches 63,597 RPM (~1,060 rev/s) at 100% bench throttle. Confirm numerical convergence at 2,000 / 5,000 / 10,000 / 20,000 Hz in Phase 2.",
+          "retrieved_at": "2026-12-07",
+          "source_date": null,
+          "source_name": "PROMPT_AND_PRD.md v0.2-draft Section 22",
+          "source_url": null,
+          "status": "revised",
+          "uncertainty": null,
+          "unit": "Hz",
+          "value": 10000.0
+        },
+        "render_fps": 60.0,
+        "rl_action_hz": 50.0,
+        "telemetry_hz": 50.0
+      }
+    },
+    "vehicle": {
+      "aerodynamics": {
+        "duct_effect_model": {
+          "notes": "Whoop duct/propwash effects not modeled in static v1; require installed thrust test or CFD (PRD Section 17.5 & 39).",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "unknown",
+          "uncertainty": null,
+          "unit": "categorical",
+          "value": null
+        },
+        "linear_drag_coeffs": {
+          "notes": "Airframe drag coefficients require flight-log system identification (PRD Section 17.5 & 39).",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "unknown",
+          "uncertainty": null,
+          "unit": "N/(m/s)",
+          "value": null
+        }
+      },
+      "battery": {
+        "c_rating": {
+          "notes": "95C * 0.320 Ah = 30.4 A nominal arithmetic only; not a validated continuous discharge limit.",
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "BETAFPV LAVA II 1S Battery Product Page",
+          "source_url": "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "C",
+          "value": 95.0
+        },
+        "capacity_mah": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "BETAFPV LAVA II 1S Battery Product Page",
+          "source_url": "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "mAh",
+          "value": 320.0
+        },
+        "cell_count": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "BETAFPV LAVA II 1S Battery Product Page",
+          "source_url": "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "cells",
+          "value": 1
+        },
+        "chemistry": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "BETAFPV LAVA II 1S Battery Product Page",
+          "source_url": "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "categorical",
+          "value": "LiHV"
+        },
+        "connector": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "BETAFPV LAVA II 1S Battery Product Page",
+          "source_url": "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "categorical",
+          "value": "BT2.0"
+        },
+        "energy_wh": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "BETAFPV LAVA II 1S Battery Product Page",
+          "source_url": "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "Wh",
+          "value": 1.22
+        },
+        "internal_resistance_ohm": {
+          "notes": "Requires pulse-load testing across SOC and temperature (PRD Section 9 & 39).",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "unknown",
+          "uncertainty": null,
+          "unit": "ohm",
+          "value": null
+        },
+        "mass_g": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "BETAFPV LAVA II 1S Battery Product Page",
+          "source_url": "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "g",
+          "value": 8.2
+        },
+        "max_voltage_v": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "BETAFPV LAVA II 1S Battery Product Page",
+          "source_url": "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "V",
+          "value": 4.35
+        },
+        "model": "BETAFPV LAVA II 1S 320 mAh 95C",
+        "ocv_vs_soc_curve": {
+          "notes": "Requires controlled discharge curve measurement (PRD Section 9 & 39).",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "unknown",
+          "uncertainty": null,
+          "unit": "V",
+          "value": null
+        },
+        "storage_voltage_v": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "BETAFPV LAVA II 1S Battery Product Page",
+          "source_url": "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "V",
+          "value": 3.85
+        }
+      },
+      "camera": {
+        "fov_deg": {
+          "notes": "Measure or confirm official C03 horizontal/vertical FOV (PRD Section 39).",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "unknown",
+          "uncertainty": null,
+          "unit": "deg",
+          "value": null
+        },
+        "model": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "BETAFPV Air65 II Product Page",
+          "source_url": "https://betafpv.com/collections/air-series/products/air65-ii-brushless-whoop-quadcopter",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "categorical",
+          "value": "C03"
+        },
+        "mount_position_body_m": {
+          "notes": "Measure physical camera mount offset in FLU body frame (PRD Section 39).",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "unknown",
+          "uncertainty": null,
+          "unit": "m",
+          "value": null
+        },
+        "tilt_deg": {
+          "notes": "Measure physical camera uptilt angle (PRD Section 39).",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "unknown",
+          "uncertainty": null,
+          "unit": "deg",
+          "value": null
+        }
+      },
+      "flight_controller": {
+        "active_gyro_variant": {
+          "notes": "Unit-dependent hardware revision; assumed ICM42688P baseline per PRD Section 11.1.1 & 22. Confirm on physical FC.",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "estimated",
+          "uncertainty": null,
+          "unit": "categorical",
+          "value": "ICM42688P"
+        },
+        "board_yaw_alignment_deg": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": "2026-05-15",
+          "source_name": "Air65 II Champion Official CLI (2026.6.0-alpha)",
+          "source_url": "https://support.betafpv.com/hc/article_attachments/58300183112217",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "deg",
+          "value": -135.0
+        },
+        "controller_loop_hz": {
+          "notes": "Derived from community-mirrored pid_process_denom=2 and assumed 8 kHz ICM42688P gyro ODR. Per-vehicle configurable; revise once unit gyro ODR and official CLI file are verified.",
+          "retrieved_at": "2026-12-07",
+          "source_date": null,
+          "source_name": "PRD Section 11.1.1 & Section 22 assumption chain",
+          "source_url": null,
+          "status": "derived+assumed",
+          "uncertainty": null,
+          "unit": "Hz",
+          "value": 4000.0
+        },
+        "esc_continuous_current_a": {
+          "notes": "Ambiguous whether per-channel or total per-board.",
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "Matrix 1S 5IN1 II Product Page",
+          "source_url": "https://betafpv.com/collections/brushless-flight-controller/products/matrix-1s-5in1-ii-brushless-flight-controller",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "A",
+          "value": 12.0
+        },
+        "esc_peak_current_a": {
+          "notes": "Ambiguous whether per-channel or total per-board.",
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "Matrix 1S 5IN1 II Product Page",
+          "source_url": "https://betafpv.com/collections/brushless-flight-controller/products/matrix-1s-5in1-ii-brushless-flight-controller",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "A",
+          "value": 18.0
+        },
+        "gyro_odr_hz": {
+          "notes": "Assumed Betaflight default 8 kHz ODR for ICM42688P when gyro_use_32khz is unset (PRD Section 11.1.1). Confirm per gyro revision.",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "estimated",
+          "uncertainty": null,
+          "unit": "Hz",
+          "value": 8000.0
+        },
+        "mcu": {
+          "notes": "Vendor page writes 'STM32G473C EU6'.",
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "Matrix 1S 5IN1 II Product Page",
+          "source_url": "https://betafpv.com/collections/brushless-flight-controller/products/matrix-1s-5in1-ii-brushless-flight-controller",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "categorical",
+          "value": "STM32G473CEU6"
+        },
+        "model": "Matrix 1S 5IN1 II",
+        "motor_protocol_hardware_ref": {
+          "notes": "Hardware reference only; simulator does not emit DShot bitstreams.",
+          "retrieved_at": "2026-12-06",
+          "source_date": "2026-05-15",
+          "source_name": "Air65 II Champion Official CLI (2026.6.0-alpha)",
+          "source_url": "https://support.betafpv.com/hc/article_attachments/58300183112217",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "categorical",
+          "value": "DSHOT300"
+        },
+        "pid_process_denom": {
+          "notes": "Unverified against official BETAFPV 2026.6.0-alpha Champion CLI attachment (PRD Section 11.1.1 & 39).",
+          "retrieved_at": "2026-12-07",
+          "source_date": null,
+          "source_name": "intofpv community forum CLI diff mirror (Betaflight 4.5.3)",
+          "source_url": null,
+          "status": "community_sourced",
+          "uncertainty": null,
+          "unit": "dimensionless",
+          "value": 2
+        },
+        "supported_gyro_variants": [
+          "ICM42688P",
+          "ICM42622",
+          "BMI270",
+          "LSM6DSK320X"
+        ]
+      },
+      "frame": {
+        "duct_diameter_mm": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "Air65 Champion Frame Product Page",
+          "source_url": "https://betafpv.com/products/air65-champion-brushless-whoop-frame",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "mm",
+          "value": 33.0
+        },
+        "duct_height_mm": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "Air65 Champion Frame Product Page",
+          "source_url": "https://betafpv.com/products/air65-champion-brushless-whoop-frame",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "mm",
+          "value": 3.8
+        },
+        "mass_g": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "Air65 Champion Frame Product Page",
+          "source_url": "https://betafpv.com/products/air65-champion-brushless-whoop-frame",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "g",
+          "value": 2.2
+        },
+        "material": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "Air65 Champion Frame Product Page",
+          "source_url": "https://betafpv.com/products/air65-champion-brushless-whoop-frame",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "categorical",
+          "value": "PP"
+        },
+        "max_dimensions_mm": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "Air65 Champion Frame Product Page",
+          "source_url": "https://betafpv.com/products/air65-champion-brushless-whoop-frame",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "mm",
+          "value": [
+            82.6,
+            82.6,
+            13.2
+          ]
+        },
+        "model": "Air65 Champion Frame",
+        "vendor_thrust_claim_applied": false,
+        "vendor_thrust_claim_note": null,
+        "wheelbase_mm": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "Air65 Champion Frame Product Page",
+          "source_url": "https://betafpv.com/products/air65-champion-brushless-whoop-frame",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "mm",
+          "value": 65.0
+        }
+      },
+      "inertia_and_cg": {
+        "cg_body_m": {
+          "notes": "Unmeasured in Phase 0. Phase 2 may use an explicitly flagged component-wise estimated placeholder (PRD Section 17.6) pending balance-fixture measurement.",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "unknown",
+          "uncertainty": null,
+          "unit": "m",
+          "value": null
+        },
+        "inertia_diag_kg_m2": {
+          "notes": "Unmeasured in Phase 0. Phase 2 may use an explicitly flagged component-wise estimated placeholder (PRD Section 17.6) pending bifilar/trifilar pendulum measurement.",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "unknown",
+          "uncertainty": null,
+          "unit": "kg*m^2",
+          "value": null
+        },
+        "inertia_offdiag_kg_m2": {
+          "notes": "Products of inertia [Ixy, Ixz, Iyz] unmeasured (PRD Section 17.6 & 39).",
+          "retrieved_at": null,
+          "source_date": null,
+          "source_name": null,
+          "source_url": null,
+          "status": "unknown",
+          "uncertainty": null,
+          "unit": "kg*m^2",
+          "value": null
+        }
+      },
+      "mass": {
+        "aircraft_g": {
+          "notes": "Verify actual mass on scale and confirm battery exclusion before high-fidelity claims.",
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "BETAFPV Air65 II Product Page",
+          "source_url": "https://betafpv.com/collections/air-series/products/air65-ii-brushless-whoop-quadcopter",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "g",
+          "value": 16.6
+        },
+        "auw_g": {
+          "notes": "Sum of listed aircraft mass (16.6 g) + LAVA II 320 mAh (8.2 g); confirm by weighing assembled aircraft.",
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "PRD Section 7.7 arithmetic sum",
+          "source_url": null,
+          "status": "derived",
+          "uncertainty": null,
+          "unit": "g",
+          "value": 24.8
+        },
+        "battery_g": {
+          "notes": "Baseline LAVA II 1S 320 mAh 95C LiHV battery.",
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "BETAFPV LAVA II 1S Battery Product Page",
+          "source_url": "https://betafpv.com/collections/batteries/products/lava-ii-1s-battery",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "g",
+          "value": 8.2
+        },
+        "fc_solder_free_g": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "Matrix 1S 5IN1 II Product Page",
+          "source_url": "https://betafpv.com/collections/brushless-flight-controller/products/matrix-1s-5in1-ii-brushless-flight-controller",
+          "status": "vendor_spec",
+          "uncertainty": {
+            "distribution": null,
+            "max_value": null,
+            "min_value": null,
+            "notes": "Vendor lists 4.1 +- 0.1 g solder-free version.",
+            "plus_minus": 0.1
+          },
+          "unit": "g",
+          "value": 4.1
+        },
+        "fc_solder_required_g": {
+          "notes": null,
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "Matrix 1S 5IN1 II Product Page",
+          "source_url": "https://betafpv.com/collections/brushless-flight-controller/products/matrix-1s-5in1-ii-brushless-flight-controller",
+          "status": "vendor_spec",
+          "uncertainty": null,
+          "unit": "g",
+          "value": 3.76
+        },
+        "motor_single_g": {
+          "notes": "Vendor table displays 1.59 g and 1.50 g without unambiguous per-variant column mapping (PRD Section 7.1).",
+          "retrieved_at": "2026-12-06",
+          "source_date": null,
+          "source_name": "BETAFPV 0702 Brushless Motors (2026) Product Page",
+          "source_url": "https://betafpv.com/products/0702-brushless-motors-2026",
+          "status": "unknown",
+          "uncertainty": null,
+          "unit": "g",
+          "value": null
+        }
+      },
+      "propulsion": {
+        "motor": {
+          "bearing": {
+            "notes": null,
+            "retrieved_at": "2026-12-06",
+            "source_date": null,
+            "source_name": "BETAFPV 0702 Brushless Motors (2026) Product Page",
+            "source_url": "https://betafpv.com/products/0702-brushless-motors-2026",
+            "status": "vendor_spec",
+            "uncertainty": null,
+            "unit": "categorical",
+            "value": "Dual ball bearing"
+          },
+          "fall_time_s": {
+            "notes": "Requires step-command optical RPM bench logging (PRD Section 39).",
+            "retrieved_at": null,
+            "source_date": null,
+            "source_name": null,
+            "source_url": null,
+            "status": "unknown",
+            "uncertainty": null,
+            "unit": "s",
+            "value": null
+          },
+          "kv": {
+            "notes": null,
+            "retrieved_at": "2026-12-06",
+            "source_date": null,
+            "source_name": "BETAFPV 0702 Brushless Motors (2026) Product Page",
+            "source_url": "https://betafpv.com/products/0702-brushless-motors-2026",
+            "status": "vendor_spec",
+            "uncertainty": null,
+            "unit": "rpm_per_volt",
+            "value": 36000
+          },
+          "max_current_a": {
+            "notes": null,
+            "retrieved_at": "2026-12-06",
+            "source_date": null,
+            "source_name": "BETAFPV 0702 Brushless Motors (2026) Product Page",
+            "source_url": "https://betafpv.com/products/0702-brushless-motors-2026",
+            "status": "vendor_spec",
+            "uncertainty": null,
+            "unit": "A",
+            "value": 7.17
+          },
+          "max_power_w": {
+            "notes": null,
+            "retrieved_at": "2026-12-06",
+            "source_date": null,
+            "source_name": "BETAFPV 0702 Brushless Motors (2026) Product Page",
+            "source_url": "https://betafpv.com/products/0702-brushless-motors-2026",
+            "status": "vendor_spec",
+            "uncertainty": null,
+            "unit": "W",
+            "value": 27.53
+          },
+          "model": "BETAFPV 0702 Brushless Motors (2026) Champion",
+          "motor_poles": {
+            "notes": null,
+            "retrieved_at": "2026-12-06",
+            "source_date": "2026-05-15",
+            "source_name": "Air65 II Champion Official CLI (2026.6.0-alpha)",
+            "source_url": "https://support.betafpv.com/hc/article_attachments/58300183112217",
+            "status": "vendor_spec",
+            "uncertainty": null,
+            "unit": "poles",
+            "value": 12
+          },
+          "rated_voltage_v": {
+            "notes": "Rated 1S nominal 4.2 V; loaded bench voltages were 3.84-3.92 V.",
+            "retrieved_at": "2026-12-06",
+            "source_date": null,
+            "source_name": "BETAFPV 0702 Brushless Motors (2026) Product Page",
+            "source_url": "https://betafpv.com/products/0702-brushless-motors-2026",
+            "status": "vendor_spec",
+            "uncertainty": null,
+            "unit": "V",
+            "value": 4.2
+          },
+          "rise_time_s": {
+            "notes": "Requires step-command optical RPM bench logging (PRD Section 39).",
+            "retrieved_at": null,
+            "source_date": null,
+            "source_name": null,
+            "source_url": null,
+            "status": "unknown",
+            "uncertainty": null,
+            "unit": "s",
+            "value": null
+          },
+          "rotor_inertia_kg_m2": {
+            "notes": "Not provided by vendor (PRD Section 39).",
+            "retrieved_at": null,
+            "source_date": null,
+            "source_name": null,
+            "source_url": null,
+            "status": "unknown",
+            "uncertainty": null,
+            "unit": "kg*m^2",
+            "value": null
+          }
+        },
+        "propeller": {
+          "blades": {
+            "notes": null,
+            "retrieved_at": "2026-12-06",
+            "source_date": null,
+            "source_name": "BETAFPV Air65 II Product Page",
+            "source_url": "https://betafpv.com/collections/air-series/products/air65-ii-brushless-whoop-quadcopter",
+            "status": "vendor_spec",
+            "uncertainty": null,
+            "unit": "blades",
+            "value": 3
+          },
+          "diameter_mm": {
+            "notes": "Do not infer diameter from '1207' product code alone (PRD Section 8.1).",
+            "retrieved_at": null,
+            "source_date": null,
+            "source_name": null,
+            "source_url": null,
+            "status": "unknown",
+            "uncertainty": null,
+            "unit": "mm",
+            "value": null
+          },
+          "model": "Gemfan GF1207 3-blade",
+          "pitch_mm": {
+            "notes": "Do not infer pitch from '1207' product code alone (PRD Section 8.1).",
+            "retrieved_at": null,
+            "source_date": null,
+            "source_name": null,
+            "source_url": null,
+            "status": "unknown",
+            "uncertainty": null,
+            "unit": "mm",
+            "value": null
+          },
+          "stock_code": "GF1207_3B",
+          "torque_coeff_kq": {
+            "notes": "Requires reaction torque stand measurement (PRD Section 39).",
+            "retrieved_at": null,
+            "source_date": null,
+            "source_name": null,
+            "source_url": null,
+            "status": "unknown",
+            "uncertainty": null,
+            "unit": "N*m/(rad/s)^2",
+            "value": null
+          }
+        },
+        "thrust_dataset": {
+          "bench_propeller": "GF1207_3B",
+          "command_to_bench_adapter": {
+            "mapping_type": "linear_interim",
+            "notes": "Bench throttle is NOT validated equal to DShot command or ESC duty cycle.",
+            "scale": {
+              "notes": "Interim Phase 1 linear adapter bench_throttle_pct = motor_command * 100 (PRD Section 17.4). Isolated in one adapter function; replace once real DShot-to-RPM calibration data exists.",
+              "retrieved_at": null,
+              "source_date": null,
+              "source_name": null,
+              "source_url": null,
+              "status": "estimated",
+              "uncertainty": null,
+              "unit": "pct_per_unit_command",
+              "value": 100.0
+            },
+            "status": "estimated"
+          },
+          "derived_kt_30_100_pct": {
+            "notes": "Static fit approximation ONLY; raw CSV lookup remains primary propulsion representation.",
+            "retrieved_at": "2026-12-06",
+            "source_date": null,
+            "source_name": "PRD Section 7.6 OLS fit through origin (30-100% bench points)",
+            "source_url": "https://cdn.shopify.com/s/files/1/1778/6615/files/0702_Brushless_Motors_2026_load_performance.jpg?v=1769068827",
+            "status": "derived",
+            "uncertainty": null,
+            "unit": "N/(rad/s)^2",
+            "value": 8.7043e-09
+          },
+          "motor_variant": "champion",
+          "path": "reference_data/motor_bench_0702_2026.csv",
+          "propeller_matches_stock": true,
+          "propeller_mismatch_warning": null,
+          "status": "transcribed_vendor_test"
+        },
+        "twr_cross_check": {
+          "computed_static_bench_twr": {
+            "notes": "4 * 39.3 gf / 24.8 g = 6.3387:1. Component arithmetic only, NOT installed quad measurement.",
+            "retrieved_at": "2026-12-06",
+            "source_date": null,
+            "source_name": "PRD Section 7.7 arithmetic cross-check",
+            "source_url": null,
+            "status": "derived",
+            "uncertainty": null,
+            "unit": "dimensionless",
+            "value": 6.3387
+          },
+          "vendor_advertised_twr": {
+            "notes": "Cross-check reference only; NEVER used to tune propulsion curves.",
+            "retrieved_at": "2026-12-06",
+            "source_date": null,
+            "source_name": "BETAFPV Air65 II Product Page",
+            "source_url": "https://betafpv.com/collections/air-series/products/air65-ii-brushless-whoop-quadcopter",
+            "status": "vendor_spec",
+            "uncertainty": null,
+            "unit": "dimensionless",
+            "value": 6.3
+          }
+        }
+      },
+      "vehicle": {
+        "id": "air65_champion",
+        "is_primary_baseline": true,
+        "name": "BETAFPV Air65 II Champion",
+        "retrieved_at": "2026-12-06",
+        "source_name": "BETAFPV Air65 II Official Product Page",
+        "source_url": "https://betafpv.com/collections/air-series/products/air65-ii-brushless-whoop-quadcopter",
+        "variant": "champion"
+      }
+    }
+  },
+  "created_at_utc": "2026-12-07T10:41:57.513639+00:00",
+  "environment": {
+    "PyYAML": "6.0.3",
+    "gymnasium": "1.3.0",
+    "matplotlib": "3.11.0",
+    "numpy": "2.2.6",
+    "panda3d": "1.10.16",
+    "pandas": "3.0.3",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "pydantic": "2.10.3",
+    "pytest": "9.1.1",
+    "python": "3.13.14",
+    "scipy": "1.18.0",
+    "stable-baselines3": "2.9.0",
+    "tensorboard": "2.21.0",
+    "torch": "2.14.1+cu130"
+  },
+  "seed": 42
+}

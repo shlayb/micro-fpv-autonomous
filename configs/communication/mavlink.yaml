@@ -1,0 +1,38 @@
+# Virtual MAVLink Telemetry Link Configuration (Addendum v0.3, Sections 5 & 18)
+# All non-vendor communication rates/impairments carry status: design_choice.
+
+mavlink:
+  enabled: true
+  protocol_version: 2
+  dialect: common
+  system_id: 1
+  component_id: 1
+  status: design_choice
+  notes: >
+    ATTITUDE 20 Hz is a simulator design choice for laptop RL feedback, NOT a claim
+    that every Betaflight firmware or physical Air65 UART link maintains 20 Hz by default.
+  rates_hz:
+    heartbeat: 1.0
+    attitude: 20.0
+    sys_status: 2.0
+    vfr_hud: 2.0
+    battery_status: 1.0
+    rc_channels_raw: 20.0
+  enable_optional_messages:
+    vfr_hud: false
+    rc_channels_raw: true
+  stale_timeout_ms: 150.0
+  transport:
+    mode: in_process_virtual_link
+    latency_ms: 0.0
+    jitter_ms: 0.0
+    packet_loss_probability: 0.0
+    reorder_probability: 0.0
+    bandwidth_bytes_per_s: 0.0  # 0.0 = unlimited
+    max_queue_size: 256
+    drop_old_on_full: true
+    seed: 101
+  external_udp_mirror:
+    enabled: false
+    host: "127.0.0.1"
+    port: 14550

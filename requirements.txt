@@ -1,0 +1,21 @@
+# Core scientific, configuration, and testing stack (verified in Phase 0 on Python 3.13.14)
+# Exact environment pins should be recorded per experiment in snapshots (see reproducibility.py).
+numpy>=2.0,<3.0
+scipy>=1.14,<2.0
+PyYAML>=6.0,<7.0
+pydantic>=2.9,<3.0
+pandas>=2.2,<4.0
+matplotlib>=3.9,<4.0
+pytest>=8.0,<10.0
+
+# Optional Phase 5+ visualization (install when entering Phase 5)
+# panda3d>=1.10,<2.0
+
+# Optional Phase 6+ RL stack (install appropriate CPU/CUDA PyTorch wheel via https://pytorch.org/get-started/locally/)
+# torch>=2.4
+# gymnasium>=1.0,<2.0
+# stable-baselines3>=2.4,<3.0
+# tensorboard>=2.17,<3.0
+
+# Optional Phase 7+ vision preprocessing
+# opencv-python>=4.10,<5.0

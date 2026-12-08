@@ -1,0 +1,38 @@
+# Simulation timing, coordinate conventions, and fidelity gating (PRD Sections 17.3, 22, 24)
+fidelity_mode: "low_fidelity_estimated"
+headless: true
+seed: 42
+
+gravity_m_s2:
+  value: 9.80665
+  unit: "m/s^2"
+  status: "vendor_spec"
+  source_name: "ISO 80000-3 Standard Gravity (PRD Section 7.6)"
+  retrieved_at: "2026-12-06"
+  notes: "Standard gravity constant used for SI force and gf<->N conversion."
+
+timing:
+  physics_hz:
+    value: 10000.0
+    unit: "Hz"
+    status: "revised"
+    source_name: "PROMPT_AND_PRD.md v0.2-draft Section 22"
+    retrieved_at: "2026-12-07"
+    notes: >-
+      Raised from 1,000 Hz draft to 10,000 Hz (dt = 0.1 ms) because Air65 II Champion
+      motor reaches 63,597 RPM (~1,060 rev/s) at 100% bench throttle. Confirm numerical
+      convergence at 2,000 / 5,000 / 10,000 / 20,000 Hz in Phase 2.
+  convergence_test_hz: [2000.0, 5000.0, 10000.0, 20000.0]
+  rl_action_hz: 50.0
+  render_fps: 60.0
+  telemetry_hz: 50.0
+
+coordinates:
+  world_frame: "ENU"
+  world_axes: "+X East, +Y North, +Z Up (right-handed)"
+  body_frame: "FLU"
+  body_axes: "+X Forward, +Y Left, +Z Up (right-handed)"
+  quaternion_order: "wxyz"
+  internal_units: "SI"
+  angular_unit: "rad"
+  angular_rate_unit: "rad/s"

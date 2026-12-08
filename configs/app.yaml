@@ -1,0 +1,8 @@
+# Application root configuration (PRD Section 23)
+project_name: "air65-rl-simulator"
+prd_version: "0.2-draft"
+default_vehicle_config: "configs/vehicles/air65_champion.yaml"
+default_simulation_config: "configs/simulation.yaml"
+default_controller_config: "configs/controller/air65_champion.yaml"
+reference_data_dir: "reference_data"
+log_level: "INFO"
