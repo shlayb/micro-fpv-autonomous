@@ -61,6 +61,10 @@ class ThreeAxisSensorChannel:
         self._has_noise: bool = bool(np.any(self._noise_std > 0.0))
         self._lsb: float = config.quantization_lsb
         self._latency: int = config.latency_samples
+        self._scale_t = tuple(self._scale.tolist())
+        self._bias_t = tuple(self._bias.tolist())
+        self._std_t = tuple(self._noise_std.tolist())
+        self._normals: list[float] = []  # pre-drawn unit normals, consumed from the end
         self._delay_line: deque[NDArray[np.float64]] = deque()
 
     def reset(
@@ -72,6 +76,7 @@ class ThreeAxisSensorChannel:
         """Clear latency buffer and optionally rebind RNG for deterministic resets."""
         if rng is not None:
             self._rng = rng
+        self._normals = []
         self._delay_line.clear()
         init = np.array(initial_value, dtype=np.float64, copy=True)
         for _ in range(self._latency):
@@ -79,13 +84,22 @@ class ThreeAxisSensorChannel:
 
     def corrupt(self, true_vec3: ArrayLike) -> NDArray[np.float64]:
         """Apply imperfections and discrete FIFO latency to a true 3-vector measurement."""
-        v = np.asarray(true_vec3, dtype=np.float64)
-        if v.shape != (3,):
-            raise ValueError(f"Expected 3-vector, got shape {v.shape}.")
+        if len(true_vec3) != 3:  # type: ignore[arg-type]
+            raise ValueError(f"Expected 3-vector, got length {len(true_vec3)}.")  # type: ignore[arg-type]
 
-        measured = self._scale * v + self._bias
+        v0, v1, v2 = true_vec3  # type: ignore[misc]
+        s, b = self._scale_t, self._bias_t
+        m0, m1, m2 = s[0] * v0 + b[0], s[1] * v1 + b[1], s[2] * v2 + b[2]
         if self._has_noise:
-            measured = measured + self._rng.normal(loc=0.0, scale=self._noise_std)
+            n = self._normals
+            if not n:
+                # Block draws yield the same sample sequence as one draw per call.
+                n = self._normals = self._rng.standard_normal(3 * 256)[::-1].tolist()
+            std = self._std_t
+            m0 += std[0] * n.pop()
+            m1 += std[1] * n.pop()
+            m2 += std[2] * n.pop()
+        measured = np.array((m0, m1, m2), dtype=np.float64)
 
         if self._lsb > 0.0:
             measured = np.round(measured / self._lsb) * self._lsb

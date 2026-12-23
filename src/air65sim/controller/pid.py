@@ -287,7 +287,19 @@ class BetaflightInspiredController:
         self._feedforward = FeedforwardTerm(ff_cfg, sample_rate_hz=self.config.controller_loop_hz)
         self._mixer = QuadXMotorMixer(layout, config=self.config.mixer)
 
-        self._prev_filtered_gyro: NDArray[np.float64] | None = None
+        self._kp_t = tuple(self._kp.tolist())
+        self._ki_t = tuple(self._ki.tolist())
+        self._kd_t = tuple(self._kd.tolist())
+        self._axis_limit_t = tuple(self._axis_limit.tolist())
+        self._has_feedforward = any(ff_cfg.kf)
+
+        # A command is normally held across dozens of controller ticks: memoize its mapping.
+        self._memo_action: tuple[float, ...] | None = None
+        self._memo_action_cmd: NormalizedRCCommand | None = None
+        self._memo_cmd: NormalizedRCCommand | None = None
+        self._memo_setpoint: tuple[float, ...] = (0.0, 0.0, 0.0)
+
+        self._prev_filtered_gyro: list[float] | None = None
         self._prev_saturated: bool = False
         self._arming_state: ArmingState = ArmingState.DISARMED
 
@@ -325,15 +337,21 @@ class BetaflightInspiredController:
         if gyro_raw.shape != (3,):
             raise ValueError(f"gyro_b_rad_s must have shape (3,), got {gyro_raw.shape}.")
 
-        setpoint = self.config.rates.map_command_rad_s(rc_cmd)
-        filtered_gyro = self._gyro_filter.apply(gyro_raw)
-        error = setpoint - filtered_gyro
+        if rc_cmd is not self._memo_cmd:
+            self._memo_setpoint = tuple(self.config.rates.map_command_rad_s(rc_cmd).tolist())
+            self._memo_cmd = rc_cmd
+        sp = self._memo_setpoint
+        gyro = self._gyro_filter.apply_scalars(gyro_raw.tolist())
+        err = (sp[0] - gyro[0], sp[1] - gyro[1], sp[2] - gyro[2])
+        setpoint = np.array(sp, dtype=np.float64)
+        filtered_gyro = np.array(gyro, dtype=np.float64)
+        error = np.array(err, dtype=np.float64)
 
         if failsafe_active or (not armed):
             self._arming_state = ArmingState.FAILSAFE if failsafe_active else ArmingState.DISARMED
             self._integrator.reset()
             self._feedforward.reset(setpoint)
-            self._prev_filtered_gyro = filtered_gyro.copy()
+            self._prev_filtered_gyro = gyro
             self._prev_saturated = False
             zeros3 = np.zeros(3, dtype=np.float64)
             # Safe drop failsafe: motors cut to zero (Addendum Section 9.2 — no fake position hold)
@@ -358,10 +376,11 @@ class BetaflightInspiredController:
         tpa_factor = self.config.tpa.attenuation_factor(rc_cmd.throttle)
         p_scale = tpa_factor if self.config.tpa.mode == "PD" else 1.0
 
-        p_term = (self._kp * p_scale) * error
+        kp, kd, lim = self._kp_t, self._kd_t, self._axis_limit_t
+        p_out = [kp[i] * p_scale * err[i] for i in range(3)]
         i_term = self._integrator.update(
-            error,
-            self._ki,
+            err,
+            self._ki_t,
             step_dt,
             throttle=rc_cmd.throttle,
             armed=armed,
@@ -370,19 +389,29 @@ class BetaflightInspiredController:
         )
 
         # Derivative-on-measurement: -kd * d(filtered_gyro)/dt (no derivative kick on setpoint step)
-        if self._prev_filtered_gyro is None:
-            raw_d_meas = np.zeros(3, dtype=np.float64)
+        prev = self._prev_filtered_gyro
+        if prev is None:
+            raw_d_meas = [0.0, 0.0, 0.0]
         else:
-            raw_d_meas = (filtered_gyro - self._prev_filtered_gyro) / step_dt
-        self._prev_filtered_gyro = filtered_gyro.copy()
+            raw_d_meas = [(g - g0) / step_dt for g, g0 in zip(gyro, prev)]
+        self._prev_filtered_gyro = gyro
 
-        filtered_d_meas = self._dterm_filter.apply(raw_d_meas)
-        d_term = -(self._kd * tpa_factor) * filtered_d_meas
+        d_meas = self._dterm_filter.apply_scalars(raw_d_meas)
+        d_out = [-(kd[i] * tpa_factor) * d_meas[i] for i in range(3)]
 
-        f_term = self._feedforward.update(setpoint, step_dt)
+        if self._has_feedforward:
+            f_term = self._feedforward.update(setpoint, step_dt)
+        else:
+            f_term = np.zeros(3, dtype=np.float64)
 
-        axis_cmd = np.clip(p_term + i_term + d_term + f_term, -self._axis_limit, self._axis_limit)
-        mixer_out = self._mixer.mix(rc_cmd.throttle, axis_cmd, armed=armed)
+        axis_out = [
+            min(max(p + i + d + f, -m), m)
+            for p, i, d, f, m in zip(p_out, i_term.tolist(), d_out, f_term.tolist(), lim)
+        ]
+        p_term = np.array(p_out, dtype=np.float64)
+        d_term = np.array(d_out, dtype=np.float64)
+        axis_cmd = np.array(axis_out, dtype=np.float64)
+        mixer_out = self._mixer.mix(rc_cmd.throttle, axis_out, armed=armed)
         self._prev_saturated = mixer_out.is_saturated
 
         return ControllerOutput(
@@ -411,7 +440,11 @@ class BetaflightInspiredController:
         dt_s: float | None = None,
     ) -> ControllerOutput:
         """Run one controller tick directly from a uniform `Box[-1, 1]` 4-channel action."""
-        rc_cmd = action_box_to_rc_command(action, config=self.config.rc_input)
+        key = tuple(np.asarray(action, dtype=np.float64).tolist())
+        if key != self._memo_action or self._memo_action_cmd is None:
+            self._memo_action_cmd = action_box_to_rc_command(key, config=self.config.rc_input)
+            self._memo_action = key
+        rc_cmd = self._memo_action_cmd
         return self.step_rc_command(
             rc_cmd,
             gyro_b_rad_s,

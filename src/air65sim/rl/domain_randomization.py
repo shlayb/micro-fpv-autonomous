@@ -16,6 +16,7 @@ Implements `PROMPT_AND_PRD.md` (v0.2-draft, line 1363, Sections 17 & 39) and
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
@@ -344,13 +345,17 @@ class DomainRandomizer:
             jx = cfg.gate_xy_jitter_m.sample(rng)
             jy = cfg.gate_xy_jitter_m.sample(rng)
             jh = cfg.gate_heading_jitter_deg.sample(rng)
-            # Clear explicit pass_dir_xy so resolved_pass_dir_xy tracks the perturbed heading!
+            # Rotate the pass direction with the gate itself. The gate geometry turns
+            # counter-clockwise with heading (Panda3D setH), whereas the `pass_dir_xy=None`
+            # fallback is a clockwise compass bearing and would skew the gate plane by 2 * jh.
+            nx, ny = g.resolved_pass_dir_xy
+            cj, sj = math.cos(math.radians(jh)), math.sin(math.radians(jh))
             perturbed_gates.append(
                 replace(
                     g,
                     center_xy=(float(g.center_xy[0]) + jx, float(g.center_xy[1]) + jy),
                     heading_deg=float(g.heading_deg) + jh,
-                    pass_dir_xy=None,
+                    pass_dir_xy=(cj * nx - sj * ny, sj * nx + cj * ny),
                 )
             )
 
@@ -389,12 +394,19 @@ class DomainRandomizer:
         if sim._fast_aero is not None:
             lin = tuple(v * sample.aero_drag_scale for v in self.nominal_aero_cfg.linear_drag_b_n_per_m_s)
             quad = tuple(v * sample.aero_drag_scale for v in self.nominal_aero_cfg.quadratic_drag_b_n_per_m2_s2)
+            # Rate damping is the same rotor drag acting at the motor arms, so it scales too.
+            damp = tuple(
+                v * sample.aero_drag_scale
+                for v in self.nominal_aero_cfg.rotational_damping_b_n_m_per_rad_s
+            )
             new_aero = WhoopAerodynamicsModel(
                 replace(
                     self.nominal_aero_cfg,
                     linear_drag_b_n_per_m_s=lin,  # type: ignore[arg-type]
                     quadratic_drag_b_n_per_m2_s2=quad,  # type: ignore[arg-type]
-                )
+                    rotational_damping_b_n_m_per_rad_s=damp,  # type: ignore[arg-type]
+                ),
+                density_ratio=sim.config.atmosphere.density_ratio,
             )
             sim.env_forces = new_aero
             sim._fast_aero = new_aero
@@ -403,6 +415,8 @@ class DomainRandomizer:
                 self.nominal_motor_cfg,
                 tau_up_s=self.nominal_motor_cfg.tau_up_s * sample.motor_tau_scale,
                 tau_down_s=self.nominal_motor_cfg.tau_down_s * sample.motor_tau_scale,
+                rotor_inertia_kg_m2=self.nominal_motor_cfg.rotor_inertia_kg_m2
+                * sample.motor_tau_scale,
             )
             sim.motor_bank = DynamicMotorBank(sim.motor_lookup, new_mcfg)
         sim.apply_rigid_body_properties(new_props)

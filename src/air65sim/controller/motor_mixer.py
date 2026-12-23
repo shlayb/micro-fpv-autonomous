@@ -15,6 +15,7 @@ and pass into the isolated interim adapter (`air65sim.physics.esc`) before bench
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -71,6 +72,7 @@ class QuadXMotorMixer:
             mix[i, 2] = slot.reaction_yaw_sign  # CW rotor -> +tau_z
         self._mix_matrix = mix
         self._mix_matrix.setflags(write=False)
+        self._mix_rows: tuple[tuple[float, ...], ...] = tuple(tuple(r) for r in mix.tolist())
 
     @property
     def mix_matrix(self) -> NDArray[np.float64]:
@@ -85,17 +87,16 @@ class QuadXMotorMixer:
         armed: bool = True,
     ) -> MixerOutput:
         """Mix throttle `[0, 1]` and `[u_roll, u_pitch, u_yaw]` into 4 bounded motor commands."""
-        axis_u = np.asarray(axis_command, dtype=np.float64)
-        if axis_u.shape != (3,):
-            raise ValueError(f"axis_command must have shape (3,), got {axis_u.shape}.")
-        if not np.all(np.isfinite(axis_u)) or not np.isfinite(throttle):
+        if len(axis_command) != 3:  # type: ignore[arg-type]
+            raise ValueError(f"axis_command must have length 3, got {len(axis_command)}.")  # type: ignore[arg-type]
+        u0, u1, u2 = (float(v) for v in axis_command)  # type: ignore[union-attr]
+        if not math.isfinite(u0 + u1 + u2 + throttle):
             raise ValueError("throttle and axis_command must be finite.")
 
         if not armed:
-            zeros = np.zeros(4, dtype=np.float64)
             return MixerOutput(
-                motor_commands=zeros,
-                raw_unclamped=zeros.copy(),
+                motor_commands=np.zeros(4, dtype=np.float64),
+                raw_unclamped=np.zeros(4, dtype=np.float64),
                 is_saturated=False,
                 was_rescaled=False,
                 throttle_shift=0.0,
@@ -105,45 +106,39 @@ class QuadXMotorMixer:
         max_out = self.config.max_command
         span_limit = max_out - min_out
 
-        thr = float(np.clip(throttle, min_out, max_out))
-        differential = self._mix_matrix @ axis_u
-        raw = thr + differential
+        thr = min(max(float(throttle), min_out), max_out)
+        differential = [a * u0 + b * u1 + c * u2 for a, b, c in self._mix_rows]
+        raw = [thr + d for d in differential]
+        raw_min = min(raw)
+        raw_max = max(raw)
 
-        raw_min = float(np.min(raw))
-        raw_max = float(np.max(raw))
-        raw_span = raw_max - raw_min
-
-        is_saturated = False
+        is_saturated = raw_max > max_out or raw_min < min_out
         was_rescaled = False
         throttle_shift = 0.0
-        adjusted = raw.copy()
+        adjusted = raw
 
-        if self.config.airmode:
+        if self.config.airmode and is_saturated:
+            raw_span = raw_max - raw_min
             if raw_span > span_limit:
                 # Differential torque request exceeds entire actuator span: scale proportionally
                 scale = span_limit / raw_span
-                adjusted = thr + differential * scale
+                adjusted = [thr + d * scale for d in differential]
                 was_rescaled = True
-                is_saturated = True
-                raw_min = float(np.min(adjusted))
-                raw_max = float(np.max(adjusted))
+                raw_min = min(adjusted)
+                raw_max = max(adjusted)
 
             if raw_max > max_out:
                 throttle_shift = max_out - raw_max
-                adjusted = adjusted + throttle_shift
-                is_saturated = True
             elif raw_min < min_out:
                 throttle_shift = min_out - raw_min
-                adjusted = adjusted + throttle_shift
-                is_saturated = True
-        else:
-            if raw_max > max_out or raw_min < min_out:
-                is_saturated = True
+            if throttle_shift != 0.0:
+                adjusted = [v + throttle_shift for v in adjusted]
 
-        clamped = np.clip(adjusted, min_out, max_out)
         return MixerOutput(
-            motor_commands=clamped,
-            raw_unclamped=raw,
+            motor_commands=np.array(
+                [min(max(v, min_out), max_out) for v in adjusted], dtype=np.float64
+            ),
+            raw_unclamped=np.array(raw, dtype=np.float64),
             is_saturated=is_saturated,
             was_rescaled=was_rescaled,
             throttle_shift=throttle_shift,

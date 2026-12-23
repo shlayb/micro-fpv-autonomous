@@ -24,10 +24,22 @@ import numpy as np
 from air65sim.data.dataset import MotorBenchRow, load_motor_bench_csv
 from air65sim.data.provenance import ProvenanceStatus
 from air65sim.data.units import gf_to_newtons, rpm_to_rad_s
-from air65sim.physics.esc import AdaptedBenchThrottle, motor_command_to_bench_throttle_pct
+from air65sim.physics.esc import (
+    INTERIM_LINEAR_ADAPTER_SCALE,
+    AdaptedBenchThrottle,
+    motor_command_to_bench_throttle_pct,
+)
 from air65sim.utils.config import VehicleConfig
 
 logger = logging.getLogger("air65sim.physics.motor")
+
+#: Propeller torque coefficient `Q = kQ * omega^2` [N*m/(rad/s)^2], status `estimated`.
+#: The bench table has no torque column, but it bounds kQ: shaft power `kQ * omega^3` cannot
+#: exceed electrical input power, so kQ < 9.3e-11 for every 0702 variant. A brushless-DC
+#: energy balance over the 30-100 % rows (`V*I = Ke*omega*Im + R*Im^2`) narrows it to
+#: 2.7e-11 (no-load current removed) .. 4.3e-11 (all motor torque attributed to the prop).
+#: This is the midpoint, +-25 %. See docs/PHYSICS_AUDIT.md.
+ESTIMATED_KQ_N_M_PER_RAD_S2: float = 3.5e-11
 
 MotorVariant = Literal["champion", "racing", "freestyle"]
 
@@ -405,8 +417,6 @@ class StaticMotorLookup:
           Champion 20% 5,602 RPM vendor anomaly — never silently mutates raw data).
         - Raises `OutOfDomainError` outside `[20%, 100%]` unless `allow_low_throttle_extrapolation=True`.
         """
-        from air65sim.physics.esc import INTERIM_LINEAR_ADAPTER_SCALE
-
         cmd = float(motor_command)
         if not (0.0 <= cmd <= 1.0):
             raise ValueError(f"motor_command must be within [0.0, 1.0], got {motor_command!r}.")
@@ -453,8 +463,6 @@ class StaticMotorLookup:
         allow_low_throttle_extrapolation: bool = True,
     ) -> tuple[float, float, float, float]:
         """Allocation-free SI lookup returning `(thrust_n, omega_rad_s, current_a, bench_voltage_v)`."""
-        from air65sim.physics.esc import INTERIM_LINEAR_ADAPTER_SCALE
-
         cmd = float(motor_command)
         if not (0.0 <= cmd <= 1.0):
             raise ValueError(f"motor_command must be within [0.0, 1.0], got {motor_command!r}.")
@@ -510,8 +518,6 @@ class StaticMotorLookup:
 
         Uses inverse piecewise-linear lookup on `T_hover = m * g / 4` (clamped cleanly to `[0, 1]`).
         """
-        from air65sim.physics.esc import INTERIM_LINEAR_ADAPTER_SCALE
-
         target_t = 0.25 * float(total_mass_kg) * float(gravity_m_s2)
         if target_t <= 0.0:
             return 0.0
@@ -631,12 +637,15 @@ class DynamicMotorConfig:
     voltage_compensation: bool = True
     min_voltage_scale: float = 0.40
     max_voltage_scale: float = 1.15
-    default_kq_n_m_per_rad_s2: float = 1.8e-10  # provisional estimated yaw reaction torque coeff
+    default_kq_n_m_per_rad_s2: float = ESTIMATED_KQ_N_M_PER_RAD_S2
+    # Bell + propeller spin inertia. Consistent with tau_up near hover through
+    # J = tau * (Ke^2 / R + 2 * kQ * omega); sets yaw reaction and gyroscopic torque.
+    rotor_inertia_kg_m2: float = 8.0e-9
     status: ProvenanceStatus = ProvenanceStatus.ESTIMATED
     notes: str = (
-        "Provisional Level-3 motor spin-up/spin-down lag, 1S battery voltage sag scaling, "
-        "and reaction torque coefficient with status='estimated'; calibrate from real "
-        "0702 DShot step-response RPM logs in Phase 8."
+        "Provisional Level-3 motor spin-up/spin-down lag, rotor inertia, 1S battery voltage "
+        "sag scaling, and reaction torque coefficient with status='estimated'; calibrate from "
+        "real 0702 DShot step-response RPM logs in Phase 8."
     )
 
     def __post_init__(self) -> None:
@@ -648,6 +657,8 @@ class DynamicMotorConfig:
             raise ValueError("Invalid voltage scaling bounds.")
         if self.default_kq_n_m_per_rad_s2 < 0.0:
             raise ValueError("default_kq_n_m_per_rad_s2 must be non-negative.")
+        if self.rotor_inertia_kg_m2 < 0.0:
+            raise ValueError("rotor_inertia_kg_m2 must be non-negative.")
 
 
 class DynamicMotorBank:
@@ -655,13 +666,21 @@ class DynamicMotorBank:
 
     - Exact exponential integration of asymmetric first-order rotor inertia (`tau_up`, `tau_down`).
     - Steady-state speed scales linearly with `V_batt / V_bench_ref`.
-    - Aerodynamic thrust is a strictly causal, strictly monotonic function `T(omega)` of
-      instantaneous rotor angular speed ONLY (anchored to the 30%-100% vendor bench knots
-      via piecewise-linear interpolation in `omega^2`, with quadratic `kT * omega^2` scaling
-      below the 30% knot and above 100%). This guarantees zero command-leakage sign flips
-      around the 20%-30% bench table region while matching every 30%-100% vendor datapoint
-      to machine precision in steady state at `V_batt == V_bench`.
+    - Aerodynamic thrust is a strictly causal, monotonic function `T(omega)` of instantaneous
+      rotor speed ONLY: piecewise-linear in `omega^2` through the vendor bench knots and
+      quadratic outside them. In steady state at `V_batt == V_bench` it reproduces the static
+      bench thrust to machine precision over the whole measured 20%-100% domain.
+    - Bench rows whose RPM contradicts their own thrust are repaired for speed only. Champion
+      reports 5,602 RPM at 20 % throttle, implying 6.7x the kT of all 26 other rows, while its
+      thrust follows the curve. Using that RPM verbatim lost up to 85 % of thrust between 20 %
+      and 30 % throttle, right below hover (29.5 %). The raw CSV is never modified.
+    - Supply current is the bench steady-state current plus the DC-motor transient term
+      `duty * Ke * (omega_ss - omega) / R`, so spin-up draws inrush current. Regenerative
+      braking is not credited to the battery.
     """
+
+    #: Rows whose `T / omega^2` differs from the fitted kT by more than this factor are repaired.
+    RPM_OUTLIER_FACTOR: float = 2.0
 
     def __init__(
         self,
@@ -670,20 +689,57 @@ class DynamicMotorBank:
     ) -> None:
         self.lookup = lookup
         self.config = config or DynamicMotorConfig()
-        self._kt_fallback: float = lookup.fit_static_kt(min_throttle_pct=30).kt_n_per_rad_s2
 
-        # Causal T(omega) table from >= 30% bench rows (excludes 20% low-RPM load-cell outlier)
-        curve_rows = [r for r in lookup.raw_rows if r.bench_throttle_pct >= 30]
-        if not curve_rows:
-            curve_rows = list(lookup.raw_rows)
-        curve_rows.sort(key=lambda r: r.omega_rad_s)
+        # Causal T(omega) table from every bench row whose RPM is consistent with its thrust
+        kt_ref = lookup.fit_static_kt(min_throttle_pct=30).kt_n_per_rad_s2
+        outlier = self.RPM_OUTLIER_FACTOR
+        curve_rows = sorted(
+            (
+                r
+                for r in lookup.raw_rows
+                if 1.0 / outlier < r.thrust_n / (kt_ref * r.omega_rad_s**2) < outlier
+            ),
+            key=lambda r: r.omega_rad_s,
+        )
         self._curve_w2: tuple[float, ...] = tuple(r.omega_rad_s * r.omega_rad_s for r in curve_rows)
         self._curve_t: tuple[float, ...] = tuple(r.thrust_n for r in curve_rows)
         self._curve_n: int = len(curve_rows)
         self._kt_low: float = self._curve_t[0] / self._curve_w2[0]
         self._kt_high: float = self._curve_t[-1] / self._curve_w2[-1]
 
+        # Brushless-DC identification. R is lumped (winding + ESC + leads) and follows from
+        # the 100 % row, where duty = 1: V = Ke * omega + R * I.
+        ke = 60.0 / (2.0 * math.pi * lookup.kv)
+        top = lookup.raw_rows[-1]
+        self.lumped_resistance_ohm: float = (top.voltage_v - ke * top.omega_rad_s) / top.current_a
+        res = self.lumped_resistance_ohm
+
+        # Per-knot (omega^2, current, voltage, transient conductance duty * Ke / R). Speed is
+        # interpolated in omega^2 so steady thrust equals the static lookup between knots too.
+        knots: list[tuple[float, float, float, float]] = [(0.0, 0.0, lookup.raw_rows[0].voltage_v, 0.0)]
+        for row in lookup.raw_rows:
+            omega = row.omega_rad_s
+            if row not in curve_rows:
+                omega = math.sqrt(row.thrust_n / self._kt_low)
+            emf = ke * omega
+            power = row.voltage_v * row.current_a
+            motor_current = (math.sqrt(emf * emf + 4.0 * res * power) - emf) / (2.0 * res)
+            duty = (emf + res * motor_current) / row.voltage_v
+            knots.append((omega * omega, row.current_a, row.voltage_v, duty * ke / res))
+        self._knot_cmd: tuple[float, ...] = (
+            0.0,
+            *(r.bench_throttle_pct / INTERIM_LINEAR_ADAPTER_SCALE for r in lookup.raw_rows),
+        )
+        self._knots = tuple(knots)
+
         self._omegas: list[float] = [0.0, 0.0, 0.0, 0.0]
+        self._cached_commands: tuple[float, ...] | None = None
+        self._cached_points: tuple[tuple[float, float, float, float], ...] = ()
+        self._alpha_cache: dict[float, tuple[float, float]] = {}
+        #: Mean rotor accelerations over the last step [rad/s^2].
+        self.omega_dots_rad_s2: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+        #: d(total supply current)/d(battery voltage) at the last step [A/V].
+        self.current_slope_a_per_v: float = 0.0
 
     def thrust_from_omega(self, omega_rad_s: float) -> float:
         """Evaluate strictly causal, monotonic aerodynamic thrust [N] from rotor speed [rad/s]."""
@@ -698,12 +754,35 @@ class DynamicMotorBank:
         if w2 >= w2_tbl[n - 1]:
             return self._kt_high * w2
         for i in range(n - 1):
-            w2_lo = w2_tbl[i]
             w2_hi = w2_tbl[i + 1]
             if w2 <= w2_hi:
+                w2_lo = w2_tbl[i]
                 frac = (w2 - w2_lo) / (w2_hi - w2_lo)
                 return t_tbl[i] + frac * (t_tbl[i + 1] - t_tbl[i])
         return self._kt_high * w2
+
+    def _operating_point(
+        self, command: float, allow_low: bool
+    ) -> tuple[float, float, float, float]:
+        """Interpolate `(omega, current, voltage, transient conductance)` at a motor command."""
+        cmds = self._knot_cmd
+        if not (0.0 <= command <= 1.0):
+            raise ValueError(f"motor_command must be within [0.0, 1.0], got {command!r}.")
+        if command < cmds[1] and not allow_low:
+            raise OutOfDomainError(f"motor_command={command:.4f} is below the measured bench domain.")
+        i = 1
+        while i < len(cmds) - 1 and command > cmds[i]:
+            i += 1
+        frac = min(1.0, (command - cmds[i - 1]) / (cmds[i] - cmds[i - 1]))
+        lo, hi = self._knots[i - 1], self._knots[i]
+        # Below the first measured row, speed (not omega^2) ramps linearly from standstill.
+        omega = frac * math.sqrt(hi[0]) if i == 1 else math.sqrt(lo[0] + frac * (hi[0] - lo[0]))
+        return (
+            omega,
+            lo[1] + frac * (hi[1] - lo[1]),
+            lo[2] + frac * (hi[2] - lo[2]),
+            lo[3] + frac * (hi[3] - lo[3]),
+        )
 
     @property
     def omegas_rad_s(self) -> tuple[float, float, float, float]:
@@ -714,6 +793,8 @@ class DynamicMotorBank:
         initial_omega_rad_s: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0),
     ) -> None:
         self._omegas = [max(0.0, float(w)) for w in initial_omega_rad_s]
+        self.omega_dots_rad_s2 = (0.0, 0.0, 0.0, 0.0)
+        self.current_slope_a_per_v = 0.0
 
     def step(
         self,
@@ -732,46 +813,51 @@ class DynamicMotorBank:
             raise ValueError(f"dt_s must be non-negative, got {dt_s!r}.")
 
         cfg = self.config
-        v_batt = max(0.0, float(battery_voltage_v))
-        eval_fn = self.lookup.evaluate_fast_si_with_voltage
-        alpha_up = 1.0 - math.exp(-dt_s / cfg.tau_up_s) if dt_s > 0.0 else 0.0
-        alpha_dn = 1.0 - math.exp(-dt_s / cfg.tau_down_s) if dt_s > 0.0 else 0.0
-        thrust_fn = self.thrust_from_omega
-
-        t_out = [0.0, 0.0, 0.0, 0.0]
-        w_out = [0.0, 0.0, 0.0, 0.0]
-        total_i = 0.0
-
-        for idx in range(4):
-            cmd = motor_commands[idx]
-            _t_bench, w_bench, i_bench, v_bench = eval_fn(
-                cmd, allow_low_throttle_extrapolation=allow_low_throttle_extrapolation
+        if motor_commands != self._cached_commands:
+            self._cached_points = tuple(
+                self._operating_point(c, allow_low_throttle_extrapolation) for c in motor_commands
             )
-            if cfg.voltage_compensation and v_bench > 1e-6:
-                v_ratio = v_batt / v_bench
-                if v_ratio < cfg.min_voltage_scale:
-                    v_ratio = cfg.min_voltage_scale
-                elif v_ratio > cfg.max_voltage_scale:
-                    v_ratio = cfg.max_voltage_scale
-            else:
-                v_ratio = 1.0
+            self._cached_commands = tuple(motor_commands)
+        alphas = self._alpha_cache.get(dt_s)
+        if alphas is None:
+            alphas = (-math.expm1(-dt_s / cfg.tau_up_s), -math.expm1(-dt_s / cfg.tau_down_s))
+            if len(self._alpha_cache) < 64:
+                self._alpha_cache[dt_s] = alphas
+        alpha_up, alpha_dn = alphas
+        v_batt = max(0.0, battery_voltage_v)
+        v_min, v_max = cfg.min_voltage_scale, cfg.max_voltage_scale
+        compensate = cfg.voltage_compensation
 
-            w_target = w_bench * v_ratio
-            w_prev = self._omegas[idx]
-            alpha = alpha_up if w_target >= w_prev else alpha_dn
-            w_new = w_prev + alpha * (w_target - w_prev)
-            if w_new < 0.0:
-                w_new = 0.0
-            self._omegas[idx] = w_new
-            w_out[idx] = w_new
-            t_out[idx] = thrust_fn(w_new)
+        omegas = self._omegas
+        thrusts = []
+        w_new_all = []
+        dots = []
+        total_i = 0.0
+        slope = 0.0
+        for (w_ss, i_ss, v_ref, g_transient), w_prev in zip(self._cached_points, omegas):
+            v_ratio = 1.0
+            sensitivity = 0.0
+            if compensate:
+                v_ratio = v_batt / v_ref
+                sensitivity = 1.0 / v_ref
+                if v_ratio < v_min:
+                    v_ratio, sensitivity = v_min, 0.0
+                elif v_ratio > v_max:
+                    v_ratio, sensitivity = v_max, 0.0
 
-            if w_bench > 1e-6 and i_bench > 0.0:
-                load_ratio = 0.65 * (w_new / w_bench) + 0.35 * (w_target / w_bench)
-                total_i += max(0.0, i_bench * load_ratio * v_ratio)
+            w_target = w_ss * v_ratio
+            delta = (alpha_up if w_target >= w_prev else alpha_dn) * (w_target - w_prev)
+            w_new = w_prev + delta
+            w_new_all.append(w_new)
+            dots.append(delta / dt_s if dt_s > 0.0 else 0.0)
+            thrusts.append(self.thrust_from_omega(w_new))
+            # At fixed duty, omega ~ V and shaft power ~ omega^3, hence steady current ~ V^2.
+            current = i_ss * v_ratio * v_ratio + g_transient * (w_target - w_new)
+            if current > 0.0:
+                total_i += current
+                slope += sensitivity * (2.0 * i_ss * v_ratio + g_transient * w_ss)
 
-        return (
-            (t_out[0], t_out[1], t_out[2], t_out[3]),
-            (w_out[0], w_out[1], w_out[2], w_out[3]),
-            float(total_i),
-        )
+        self._omegas = w_new_all
+        self.omega_dots_rad_s2 = tuple(dots)  # type: ignore[assignment]
+        self.current_slope_a_per_v = slope
+        return tuple(thrusts), tuple(w_new_all), total_i  # type: ignore[return-value]
