@@ -12,7 +12,7 @@ Enforces PROMPT_AND_PRD.md (v0.2-draft) source-data and architecture constraints
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -25,6 +25,9 @@ from air65sim.data.provenance import (
     find_non_high_fidelity_parameters,
     summarize_provenance,
 )
+
+if TYPE_CHECKING:
+    from air65sim.physics.atmosphere import AtmosphereConfig
 
 
 class CoordinateConventionsConfig(BaseModel):
@@ -331,6 +334,32 @@ class SimulationTimingConfig(BaseModel):
         return self
 
 
+class EnvironmentConfig(BaseModel):
+    """Ambient air for the simulated flight site. Defaults to still ISA sea-level air."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    air_temperature_c: float = Field(default=15.0, ge=-40.0, le=60.0)
+    air_pressure_pa: float = Field(default=101_325.0, ge=30_000.0, le=110_000.0)
+    relative_humidity: float = Field(default=0.0, ge=0.0, le=1.0)
+    wind_w_m_s: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    gust_std_m_s: float = Field(default=0.0, ge=0.0, le=20.0)
+    gust_time_constant_s: float = Field(default=0.5, gt=0.0)
+
+    def to_atmosphere(self) -> AtmosphereConfig:
+        # Imported lazily: `air65sim.physics` itself imports this module.
+        from air65sim.physics.atmosphere import AtmosphereConfig
+
+        return AtmosphereConfig(
+            temperature_c=self.air_temperature_c,
+            pressure_pa=self.air_pressure_pa,
+            relative_humidity=self.relative_humidity,
+            wind_w_m_s=self.wind_w_m_s,
+            gust_std_m_s=self.gust_std_m_s,
+            gust_time_constant_s=self.gust_time_constant_s,
+        )
+
+
 class SimulationConfig(BaseModel):
     """Top-level simulation configuration (`configs/simulation.yaml`)."""
 
@@ -341,6 +370,7 @@ class SimulationConfig(BaseModel):
     seed: int = Field(default=42, ge=0)
     gravity_m_s2: TrackedParameter[float]
     timing: SimulationTimingConfig
+    environment: EnvironmentConfig = Field(default_factory=EnvironmentConfig)
     coordinates: CoordinateConventionsConfig = Field(
         default_factory=CoordinateConventionsConfig
     )

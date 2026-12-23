@@ -90,7 +90,12 @@ def test_whoop_aerodynamics_drag_damping_and_ground_effect() -> None:
         motor_thrust_n=np.array([0.06, 0.06, 0.06, 0.06]),
     )
     w_fwd = aero.compute_wrench(st_fwd)
-    expected_fx = -(cfg.linear_drag_b_n_per_m_s[0] * 4.0 + cfg.quadratic_drag_b_n_per_m2_s2[0] * 16.0)
+    # Rotor drag follows rotor speed, i.e. sqrt(thrust); parasitic drag does not
+    rotor_scale = math.sqrt(0.24 / cfg.reference_thrust_n)
+    expected_fx = -(
+        cfg.linear_drag_b_n_per_m_s[0] * rotor_scale * 4.0
+        + cfg.quadratic_drag_b_n_per_m2_s2[0] * 16.0
+    )
     assert w_fwd.force_w_n[0] == pytest.approx(expected_fx, rel=1e-12)
     assert w_fwd.force_w_n[1] == pytest.approx(0.0, abs=1e-12)
     assert w_fwd.force_w_n[2] == pytest.approx(0.0, abs=1e-12)

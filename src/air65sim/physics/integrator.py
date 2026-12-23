@@ -8,7 +8,6 @@ timestep convergence checks at 2,000 / 5,000 / 10,000 / 20,000 Hz (Section 27).
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable
 from typing import Literal
 
@@ -18,11 +17,10 @@ from numpy.typing import ArrayLike, NDArray
 from air65sim.core.state import BatteryState, RigidBodyState
 from air65sim.data.provenance import TrackedParameter
 from air65sim.data.units import STANDARD_GRAVITY_M_S2
-from air65sim.physics.dynamics_6dof import (
-    compute_state_derivative,
-    compute_state_derivative_tuple,
-)
+from air65sim.physics.aerodynamics import WhoopAerodynamicsModel
+from air65sim.physics.dynamics_6dof import compute_state_derivative
 from air65sim.physics.environment_forces import EnvironmentForceModel, ZeroEnvironmentForces
+from air65sim.physics.fast_rk4 import RK4Stepper, build_rk4_stepper
 from air65sim.physics.propeller import QuadXMotorLayout, aggregate_motor_wrench
 from air65sim.physics.quaternion import quat_normalize
 from air65sim.physics.rigid_body import RigidBodyProperties
@@ -112,10 +110,9 @@ class PhysicsEngine:
     """Pure 6-DOF rigid-body physics stepper (strictly separated from controller & RL).
 
     Consumes body-frame wrenches or 4-motor thrust/RPM vectors and returns a new
-    immutable `RigidBodyState` snapshot. Uses an allocation-free scalar RK4 fast
-    path when `env_forces` is `ZeroEnvironmentForces` or exposes
-    `compute_body_wrench_tuple` (e.g. `WhoopAerodynamicsModel`), mathematically
-    identical in float64 to the generic NumPy RK4 path.
+    immutable `RigidBodyState` snapshot. Uses the scalar RK4 stepper from `fast_rk4`
+    when `env_forces` is `ZeroEnvironmentForces` or `WhoopAerodynamicsModel`; it solves
+    the same equations as the generic NumPy RK4 path (parity-tested to 1e-14).
     """
 
     def __init__(
@@ -137,156 +134,22 @@ class PhysicsEngine:
         )
         self.method: IntegratorMethod = method
 
-        # Pre-unpack scalar inertia constants for fast zero-allocation RK4 integration
+        # Flat scalar inertia constants for the RK4 fast path
         self._inv_mass = 1.0 / props.mass_kg
-        j = props.inertia_kg_m2
-        ji = props.inertia_inv_kg_m2
-        self._j_flat: tuple[float, ...] = (
-            float(j[0, 0]),
-            float(j[0, 1]),
-            float(j[0, 2]),
-            float(j[1, 0]),
-            float(j[1, 1]),
-            float(j[1, 2]),
-            float(j[2, 0]),
-            float(j[2, 1]),
-            float(j[2, 2]),
-        )
-        self._ji_flat: tuple[float, ...] = (
-            float(ji[0, 0]),
-            float(ji[0, 1]),
-            float(ji[0, 2]),
-            float(ji[1, 0]),
-            float(ji[1, 1]),
-            float(ji[1, 2]),
-            float(ji[2, 0]),
-            float(ji[2, 1]),
-            float(ji[2, 2]),
-        )
+        self._j_flat: tuple[float, ...] = tuple(props.inertia_kg_m2.ravel().tolist())
+        self._ji_flat: tuple[float, ...] = tuple(props.inertia_inv_kg_m2.ravel().tolist())
 
-    def rk4_step_tuple(
-        self,
-        y0: tuple[float, ...],
-        *,
-        fbx: float,
-        fby: float,
-        fbz: float,
-        tbx: float,
-        tby: float,
-        tbz: float,
-        dt_s: float,
-        aero_fn: Callable[[tuple[float, ...], float], tuple[float, float, float, float, float, float]] | None = None,
-        total_thrust_n: float = 0.0,
-    ) -> tuple[float, ...]:
-        """Allocation-free float64 RK4 step on a 13-float tuple (zero or fast body-frame aero)."""
-        inv_m = self._inv_mass
-        j00, j01, j02, j10, j11, j12, j20, j21, j22 = self._j_flat
-        ji00, ji01, ji02, ji10, ji11, ji12, ji20, ji21, ji22 = self._ji_flat
-        g = self.gravity_m_s2
-
-        if aero_fn is None:
-            k1 = compute_state_derivative_tuple(
-                y0,
-                inv_mass=inv_m,
-                j00=j00, j01=j01, j02=j02, j10=j10, j11=j11, j12=j12, j20=j20, j21=j21, j22=j22,
-                ji00=ji00, ji01=ji01, ji02=ji02, ji10=ji10, ji11=ji11, ji12=ji12, ji20=ji20, ji21=ji21, ji22=ji22,
-                fbx=fbx, fby=fby, fbz=fbz, tbx=tbx, tby=tby, tbz=tbz, gravity_m_s2=g,
+        #: Scalar RK4 stepper, or None when the configuration needs the generic NumPy path.
+        self.fast_step: RK4Stepper | None = None
+        is_whoop_aero = isinstance(self.env_forces, WhoopAerodynamicsModel)
+        if method == "rk4" and (is_whoop_aero or isinstance(self.env_forces, ZeroEnvironmentForces)):
+            self.fast_step = build_rk4_stepper(
+                inv_mass=self._inv_mass,
+                inertia_flat=self._j_flat,
+                inertia_inv_flat=self._ji_flat,
+                gravity_m_s2=self.gravity_m_s2,
+                aero=self.env_forces if is_whoop_aero else None,
             )
-            half_dt = 0.5 * dt_s
-            y2 = tuple(y0[i] + half_dt * k1[i] for i in range(13))
-            k2 = compute_state_derivative_tuple(
-                y2,
-                inv_mass=inv_m,
-                j00=j00, j01=j01, j02=j02, j10=j10, j11=j11, j12=j12, j20=j20, j21=j21, j22=j22,
-                ji00=ji00, ji01=ji01, ji02=ji02, ji10=ji10, ji11=ji11, ji12=ji12, ji20=ji20, ji21=ji21, ji22=ji22,
-                fbx=fbx, fby=fby, fbz=fbz, tbx=tbx, tby=tby, tbz=tbz, gravity_m_s2=g,
-            )
-            y3 = tuple(y0[i] + half_dt * k2[i] for i in range(13))
-            k3 = compute_state_derivative_tuple(
-                y3,
-                inv_mass=inv_m,
-                j00=j00, j01=j01, j02=j02, j10=j10, j11=j11, j12=j12, j20=j20, j21=j21, j22=j22,
-                ji00=ji00, ji01=ji01, ji02=ji02, ji10=ji10, ji11=ji11, ji12=ji12, ji20=ji20, ji21=ji21, ji22=ji22,
-                fbx=fbx, fby=fby, fbz=fbz, tbx=tbx, tby=tby, tbz=tbz, gravity_m_s2=g,
-            )
-            y4 = tuple(y0[i] + dt_s * k3[i] for i in range(13))
-            k4 = compute_state_derivative_tuple(
-                y4,
-                inv_mass=inv_m,
-                j00=j00, j01=j01, j02=j02, j10=j10, j11=j11, j12=j12, j20=j20, j21=j21, j22=j22,
-                ji00=ji00, ji01=ji01, ji02=ji02, ji10=ji10, ji11=ji11, ji12=ji12, ji20=ji20, ji21=ji21, ji22=ji22,
-                fbx=fbx, fby=fby, fbz=fbz, tbx=tbx, tby=tby, tbz=tbz, gravity_m_s2=g,
-            )
-        else:
-            ax1, ay1, az1, tax1, tay1, taz1 = aero_fn(y0, total_thrust_n)
-            k1 = compute_state_derivative_tuple(
-                y0,
-                inv_mass=inv_m,
-                j00=j00, j01=j01, j02=j02, j10=j10, j11=j11, j12=j12, j20=j20, j21=j21, j22=j22,
-                ji00=ji00, ji01=ji01, ji02=ji02, ji10=ji10, ji11=ji11, ji12=ji12, ji20=ji20, ji21=ji21, ji22=ji22,
-                fbx=fbx + ax1, fby=fby + ay1, fbz=fbz + az1,
-                tbx=tbx + tax1, tby=tby + tay1, tbz=tbz + taz1,
-                gravity_m_s2=g,
-            )
-            half_dt = 0.5 * dt_s
-            y2 = tuple(y0[i] + half_dt * k1[i] for i in range(13))
-            ax2, ay2, az2, tax2, tay2, taz2 = aero_fn(y2, total_thrust_n)
-            k2 = compute_state_derivative_tuple(
-                y2,
-                inv_mass=inv_m,
-                j00=j00, j01=j01, j02=j02, j10=j10, j11=j11, j12=j12, j20=j20, j21=j21, j22=j22,
-                ji00=ji00, ji01=ji01, ji02=ji02, ji10=ji10, ji11=ji11, ji12=ji12, ji20=ji20, ji21=ji21, ji22=ji22,
-                fbx=fbx + ax2, fby=fby + ay2, fbz=fbz + az2,
-                tbx=tbx + tax2, tby=tby + tay2, tbz=tbz + taz2,
-                gravity_m_s2=g,
-            )
-            y3 = tuple(y0[i] + half_dt * k2[i] for i in range(13))
-            ax3, ay3, az3, tax3, tay3, taz3 = aero_fn(y3, total_thrust_n)
-            k3 = compute_state_derivative_tuple(
-                y3,
-                inv_mass=inv_m,
-                j00=j00, j01=j01, j02=j02, j10=j10, j11=j11, j12=j12, j20=j20, j21=j21, j22=j22,
-                ji00=ji00, ji01=ji01, ji02=ji02, ji10=ji10, ji11=ji11, ji12=ji12, ji20=ji20, ji21=ji21, ji22=ji22,
-                fbx=fbx + ax3, fby=fby + ay3, fbz=fbz + az3,
-                tbx=tbx + tax3, tby=tby + tay3, tbz=tbz + taz3,
-                gravity_m_s2=g,
-            )
-            y4 = tuple(y0[i] + dt_s * k3[i] for i in range(13))
-            ax4, ay4, az4, tax4, tay4, taz4 = aero_fn(y4, total_thrust_n)
-            k4 = compute_state_derivative_tuple(
-                y4,
-                inv_mass=inv_m,
-                j00=j00, j01=j01, j02=j02, j10=j10, j11=j11, j12=j12, j20=j20, j21=j21, j22=j22,
-                ji00=ji00, ji01=ji01, ji02=ji02, ji10=ji10, ji11=ji11, ji12=ji12, ji20=ji20, ji21=ji21, ji22=ji22,
-                fbx=fbx + ax4, fby=fby + ay4, fbz=fbz + az4,
-                tbx=tbx + tax4, tby=tby + tay4, tbz=tbz + taz4,
-                gravity_m_s2=g,
-            )
-
-        c = dt_s / 6.0
-        px = y0[0] + c * (k1[0] + 2.0 * k2[0] + 2.0 * k3[0] + k4[0])
-        py = y0[1] + c * (k1[1] + 2.0 * k2[1] + 2.0 * k3[1] + k4[1])
-        pz = y0[2] + c * (k1[2] + 2.0 * k2[2] + 2.0 * k3[2] + k4[2])
-        vx = y0[3] + c * (k1[3] + 2.0 * k2[3] + 2.0 * k3[3] + k4[3])
-        vy = y0[4] + c * (k1[4] + 2.0 * k2[4] + 2.0 * k3[4] + k4[4])
-        vz = y0[5] + c * (k1[5] + 2.0 * k2[5] + 2.0 * k3[5] + k4[5])
-        qw = y0[6] + c * (k1[6] + 2.0 * k2[6] + 2.0 * k3[6] + k4[6])
-        qx = y0[7] + c * (k1[7] + 2.0 * k2[7] + 2.0 * k3[7] + k4[7])
-        qy = y0[8] + c * (k1[8] + 2.0 * k2[8] + 2.0 * k3[8] + k4[8])
-        qz = y0[9] + c * (k1[9] + 2.0 * k2[9] + 2.0 * k3[9] + k4[9])
-        p = y0[10] + c * (k1[10] + 2.0 * k2[10] + 2.0 * k3[10] + k4[10])
-        q = y0[11] + c * (k1[11] + 2.0 * k2[11] + 2.0 * k3[11] + k4[11])
-        r = y0[12] + c * (k1[12] + 2.0 * k2[12] + 2.0 * k3[12] + k4[12])
-
-        inv_qn = 1.0 / math.sqrt(qw * qw + qx * qx + qy * qy + qz * qz)
-        qw *= inv_qn
-        qx *= inv_qn
-        qy *= inv_qn
-        qz *= inv_qn
-        if (y0[6] * qw + y0[7] * qx + y0[8] * qy + y0[9] * qz) < 0.0:
-            qw, qx, qy, qz = -qw, -qx, -qy, -qz
-
-        return (px, py, pz, vx, vy, vz, qw, qx, qy, qz, p, q, r)
 
     def step_with_wrench(
         self,
@@ -304,33 +167,19 @@ class PhysicsEngine:
         if dt_s <= 0.0:
             raise ValueError(f"dt_s must be positive, got {dt_s!r}.")
 
-        fast_aero_fn = getattr(self.env_forces, "compute_body_wrench_tuple", None)
-        if self.method == "rk4" and (
-            isinstance(self.env_forces, ZeroEnvironmentForces) or callable(fast_aero_fn)
-        ):
-            p_w = state.position_w
-            v_w = state.velocity_w
-            q_wb = state.quaternion_wb
-            o_b = state.omega_b
-            y0 = (
-                float(p_w[0]), float(p_w[1]), float(p_w[2]),
-                float(v_w[0]), float(v_w[1]), float(v_w[2]),
-                float(q_wb[0]), float(q_wb[1]), float(q_wb[2]), float(q_wb[3]),
-                float(o_b[0]), float(o_b[1]), float(o_b[2]),
-            )
-            use_aero = None if isinstance(self.env_forces, ZeroEnvironmentForces) else fast_aero_fn
-            total_t = float(np.sum(state.motor_thrust_n)) if use_aero is not None else 0.0
-            y_next = self.rk4_step_tuple(
-                y0,
-                fbx=float(force_b_n[0]),
-                fby=float(force_b_n[1]),
-                fbz=float(force_b_n[2]),
-                tbx=float(torque_b_n_m[0]),
-                tby=float(torque_b_n_m[1]),
-                tbz=float(torque_b_n_m[2]),
-                dt_s=dt_s,
-                aero_fn=use_aero,
-                total_thrust_n=total_t,
+        if self.fast_step is not None:
+            y_next = self.fast_step(
+                tuple(state.to_ode_vector().tolist()),
+                (
+                    float(force_b_n[0]),
+                    float(force_b_n[1]),
+                    float(force_b_n[2]),
+                    float(torque_b_n_m[0]),
+                    float(torque_b_n_m[1]),
+                    float(torque_b_n_m[2]),
+                ),
+                dt_s,
+                float(np.sum(state.motor_thrust_n)),
             )
             return RigidBodyState.from_ode_vector(
                 y_next,

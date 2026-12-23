@@ -8,11 +8,11 @@ Implements PROMPT_AND_PRD.md (v0.2-draft), Sections 15, 16, 19, and 22:
     8,000 Hz gyro = 0.125000 ms, 1,000 Hz accel = 1.000000 ms on a 10,000 Hz
     physics grid) execute with ZERO phase/dt jitter.
   * Never double-samples gyro/accel at `t = 0.0` (initialized once in `reset()`).
-  * Applies physical ground normal reaction force to the virtual accelerometer
-    when resting on the ground (`z = ground_z_m` with downward net force), so
-    a stationary grounded drone reads `[0, 0, +9.80665] m/s^2`.
-  * Uses allocation-free float64 RK4 and fast SI lookup inside `step_action` for
-    high headless RL training throughput without altering any physics equation.
+  * Feeds ground reaction forces to the virtual accelerometer, so a stationary
+    grounded drone reads `[0, 0, +9.80665] m/s^2` and an impact shows up as a spike.
+  * Solves the motor-current / battery-sag loop implicitly within every substep.
+  * Uses a scalar float64 RK4 stepper and cached SI lookups for headless throughput
+    without altering any physics equation.
 - Runs 100% headless with zero renderer dependency.
 """
 
@@ -40,15 +40,20 @@ from air65sim.data.flight_log import FlightLogFrame, FlightLogRecorder
 from air65sim.data.provenance import FidelityMode, ProvenanceStatus, TrackedParameter
 from air65sim.data.units import STANDARD_GRAVITY_M_S2
 from air65sim.physics.aerodynamics import WhoopAerodynamicsConfig, WhoopAerodynamicsModel
+from air65sim.physics.atmosphere import AtmosphereConfig, WindModel
 from air65sim.physics.battery import TheveninBatteryConfig, TheveninBatteryModel
-from air65sim.physics.dynamics_6dof import (
-    compute_state_derivative_tuple,
-    evaluate_state_derivative,
-)
+from air65sim.physics.dynamics_6dof import compute_state_derivative_tuple
 from air65sim.physics.environment_forces import EnvironmentForceModel, ZeroEnvironmentForces
+from air65sim.physics.ground_contact import GroundContactConfig, GroundContactSolver
 from air65sim.physics.integrator import PhysicsEngine
-from air65sim.physics.motor import DynamicMotorBank, DynamicMotorConfig, StaticMotorLookup
+from air65sim.physics.motor import (
+    ESTIMATED_KQ_N_M_PER_RAD_S2,
+    DynamicMotorBank,
+    DynamicMotorConfig,
+    StaticMotorLookup,
+)
 from air65sim.physics.propeller import QuadXMotorLayout, SpinLayoutName
+from air65sim.physics.quaternion import quat_rotate_vector_inverse
 from air65sim.physics.rigid_body import RigidBodyProperties, estimate_air65_component_inertia
 from air65sim.sensors.accelerometer import AccelerometerConfig
 from air65sim.sensors.gyro import GyroConfig
@@ -108,6 +113,11 @@ class SimulationCoreConfig:
     motor_dynamics: DynamicMotorConfig = field(default_factory=DynamicMotorConfig)
     enable_aerodynamics: bool = False
     aerodynamics: WhoopAerodynamicsConfig = field(default_factory=WhoopAerodynamicsConfig)
+    atmosphere: AtmosphereConfig = field(default_factory=AtmosphereConfig)
+    ground_contact: GroundContactConfig = field(default_factory=GroundContactConfig)
+    # Terminal voltage must stay at the cutoff this long before the pack counts as depleted,
+    # so a millisecond inrush dip does not end a flight.
+    depletion_hold_s: float = 0.25
 
 
 class SimulationCore:
@@ -129,10 +139,12 @@ class SimulationCore:
         if env_forces is not None:
             self.env_forces: EnvironmentForceModel = env_forces
         elif self.config.enable_aerodynamics:
-            self.env_forces = WhoopAerodynamicsModel(self.config.aerodynamics)
+            self.env_forces = WhoopAerodynamicsModel(
+                self.config.aerodynamics,
+                density_ratio=self.config.atmosphere.density_ratio,
+            )
         else:
             self.env_forces = ZeroEnvironmentForces()
-        self._zero_env: bool = isinstance(self.env_forces, ZeroEnvironmentForces)
         self._fast_aero: WhoopAerodynamicsModel | None = (
             self.env_forces if isinstance(self.env_forces, WhoopAerodynamicsModel) else None
         )
@@ -141,6 +153,9 @@ class SimulationCore:
             if self.config.enable_motor_dynamics
             else None
         )
+
+        self._density_ratio: float = self.config.atmosphere.density_ratio
+        self.wind = WindModel(self.config.atmosphere, seed=self.config.seed)
 
         self.clock = SimulationClock(physics_hz=self.config.physics_hz)
         self.scheduler = MultiRateScheduler(
@@ -151,53 +166,16 @@ class SimulationCore:
                 "telemetry": self.config.telemetry_hz,
             }
         )
-        self.engine = PhysicsEngine(
-            props,
-            motor_layout=motor_layout,
-            kq_param=self.config.kq_param,
-            gravity_m_s2=self.config.gravity_m_s2,
-            env_forces=self.env_forces,
-        )
         self.controller = BetaflightInspiredController(motor_layout, self.config.controller)
         self.sensors = SensorSuite(self.config.imu, seed=self.config.seed)
         self.battery = TheveninBatteryModel(self.config.battery)
         self.flight_log = FlightLogRecorder()
 
-        # Pre-unpacked quad-X geometry & kQ scalars for fast wrench aggregation
-        cgx, cgy = float(props.cg_body_m[0]), float(props.cg_body_m[1])
-        self._slot_geom: tuple[tuple[float, float, float], ...] = tuple(
-            (
-                float(slot.position_body_m[0]) - cgx,
-                float(slot.position_body_m[1]) - cgy,
-                slot.reaction_yaw_sign,
-            )
-            for slot in motor_layout.slots
-        )
         self._kq_val: float = (
             0.0
             if (self.config.kq_param is None or self.config.kq_param.value is None)
             else float(self.config.kq_param.value)
-        )
-
-    def apply_rigid_body_properties(self, props: RigidBodyProperties) -> None:
-        """Update rigid-body mass, CG, and inertia tensor cleanly across engine & cached Quad-X arms."""
-        self.props = props
-        self.engine = PhysicsEngine(
-            props,
-            motor_layout=self.motor_layout,
-            kq_param=self.config.kq_param,
-            gravity_m_s2=self.config.gravity_m_s2,
-            env_forces=self.env_forces,
-        )
-        cgx, cgy = float(props.cg_body_m[0]), float(props.cg_body_m[1])
-        self._slot_geom = tuple(
-            (
-                float(slot.position_body_m[0]) - cgx,
-                float(slot.position_body_m[1]) - cgy,
-                slot.reaction_yaw_sign,
-            )
-            for slot in self.motor_layout.slots
-        )
+        ) * self._density_ratio
 
         # Internal fast state representation (synced into immutable RigidBodyState snapshots)
         self._y: tuple[float, ...] = (0.0,) * 6 + (1.0, 0.0, 0.0, 0.0) + (0.0, 0.0, 0.0)
@@ -214,7 +192,47 @@ class SimulationCore:
         self._low_batt_warned: bool = False
         self._depleted_warned: bool = False
         self._failsafe_prev: bool = False
+        self._depleted: bool = False
+        self._sag_time_s: float = 0.0
+        self._gyro_h_z: float = 0.0  # net rotor angular momentum along Body +Z [N*m*s]
+        self._in_contact: bool = False
+        self._grounded_static: bool = False
+        # (dv_W/dt, domega_B/dt) of the last substep if it involved ground reaction forces
+        self._contact_accel: tuple[tuple[float, ...], tuple[float, ...]] | None = None
 
+        self._bind_rigid_body(props)
+        self.reset(seed=self.config.seed)
+
+    def _bind_rigid_body(self, props: RigidBodyProperties) -> None:
+        """Rebuild everything derived from mass, CG, and inertia."""
+        self.props = props
+        self.engine = PhysicsEngine(
+            props,
+            motor_layout=self.motor_layout,
+            kq_param=self.config.kq_param,
+            gravity_m_s2=self.config.gravity_m_s2,
+            env_forces=self.env_forces,
+        )
+        self.contact = GroundContactSolver(
+            self.config.ground_contact,
+            mass_kg=props.mass_kg,
+            inertia_inv_flat=self.engine._ji_flat,
+            gravity_m_s2=self.config.gravity_m_s2,
+            ground_z_m=self.config.ground_z_m,
+        )
+        cgx, cgy = float(props.cg_body_m[0]), float(props.cg_body_m[1])
+        self._slot_geom: tuple[tuple[float, float, float], ...] = tuple(
+            (
+                float(slot.position_body_m[0]) - cgx,
+                float(slot.position_body_m[1]) - cgy,
+                slot.reaction_yaw_sign,
+            )
+            for slot in self.motor_layout.slots
+        )
+
+    def apply_rigid_body_properties(self, props: RigidBodyProperties) -> None:
+        """Replace mass, CG, and inertia (domain randomization), then reset the simulation."""
+        self._bind_rigid_body(props)
         self.reset(seed=self.config.seed)
 
     @classmethod
@@ -236,6 +254,7 @@ class SimulationCore:
         enable_motor_dynamics: bool | None = None,
         enable_aerodynamics: bool | None = None,
         tpa_rate: float | None = None,
+        atmosphere: AtmosphereConfig | None = None,
     ) -> SimulationCore:
         """Assemble a fully wired `SimulationCore` from validated YAML configs."""
         root = Path(project_root)
@@ -299,12 +318,12 @@ class SimulationCore:
         active_kq = kq_param
         if active_kq is None:
             active_kq = TrackedParameter[float](
-                value=1.8e-10 if use_motor_dyn else 1.0e-10,
+                value=ESTIMATED_KQ_N_M_PER_RAD_S2,
                 unit="N*m/(rad/s)^2",
                 status=ProvenanceStatus.ESTIMATED,
                 notes=(
-                    "Provisional estimated propeller reaction torque coefficient for "
-                    "closed-loop yaw authority pending torque-stand measurement (PRD Section 39)."
+                    "Bounded by the vendor bench electrical power balance (+-25%); replace with "
+                    "a torque-stand measurement (PRD Section 39)."
                 ),
             )
 
@@ -324,6 +343,7 @@ class SimulationCore:
             kq_param=active_kq,
             enable_motor_dynamics=use_motor_dyn,
             enable_aerodynamics=use_aero,
+            atmosphere=atmosphere if atmosphere is not None else sim_cfg.environment.to_atmosphere(),
         )
         return cls(
             props=props,
@@ -382,6 +402,15 @@ class SimulationCore:
         self._low_batt_warned = False
         self._depleted_warned = False
         self._failsafe_prev = False
+        self._depleted = False
+        self._sag_time_s = 0.0
+        self._gyro_h_z = 0.0
+        self._grounded_static = False
+        self._contact_accel = None
+        active_seed = self.config.seed if seed is None else int(seed)
+        self.wind.reset(active_seed)
+        if self._fast_aero is not None:
+            self._fast_aero.wind_w = self.wind.velocity_w
 
         # Prevent t=0 double-sampling: sensors.reset() already captures t=0.0;
         # next gyro/accel/telemetry triggers occur at 1/rate_hz, while controller fires at t=0.0.
@@ -409,6 +438,7 @@ class SimulationCore:
             float(base.omega_b[1]),
             float(base.omega_b[2]),
         )
+        self._in_contact = self._y[2] <= self.config.ground_z_m + 1.0e-3
         self._motor_omegas = tuple(float(v) for v in base.motor_omega_rad_s)  # type: ignore[assignment]
         self._motor_thrusts = tuple(float(v) for v in base.motor_thrust_n)  # type: ignore[assignment]
         if self.motor_bank is not None:
@@ -419,7 +449,7 @@ class SimulationCore:
         self.controller.reset(self._state.omega_b)
         return self.sensors.reset(
             self._state,
-            seed=self.config.seed if seed is None else int(seed),
+            seed=active_seed,
             linear_accel_w_m_s2=(0.0, 0.0, 0.0),
         )
 
@@ -450,10 +480,32 @@ class SimulationCore:
                 dt_s=dt_sub,
                 allow_low_throttle_extrapolation=allow_low,
             )
+            rho = self._density_ratio
+            if rho != 1.0:
+                thrusts = tuple(rho * t for t in thrusts)  # type: ignore[assignment]
             self._motor_thrusts = thrusts
             self._motor_omegas = omegas
-            self._total_current_a = total_i
-            self._wrench_scalars = self._compute_wrench_from_propulsion(thrusts, omegas)
+            # Current depends on voltage and voltage on current. Solve the linearized loop
+            # I = I0 + g * (V - V0), V = E - R0 * I in closed form; lagging it by one step
+            # would oscillate at high throttle, where R0 * g approaches 1.
+            slope = self.motor_bank.current_slope_a_per_v
+            emf = self.battery.unloaded_voltage_v
+            self._total_current_a = max(
+                0.0,
+                (total_i + slope * (emf - self._batt_tuple[1]))
+                / (1.0 + slope * self.battery.config.r0_ohm),
+            )
+            fz, tx, ty, tz = self._compute_wrench_from_propulsion(thrusts, omegas)
+            # Spinning rotors: accelerating torque reacts on the airframe in yaw, and their
+            # net angular momentum couples roll and pitch.
+            j_rotor = self.motor_bank.config.rotor_inertia_kg_m2
+            d0, d1, d2, d3 = self.motor_bank.omega_dots_rad_s2
+            g0, g1, g2, g3 = self._slot_geom
+            tz += j_rotor * (g0[2] * d0 + g1[2] * d1 + g2[2] * d2 + g3[2] * d3)
+            self._gyro_h_z = -j_rotor * (
+                g0[2] * omegas[0] + g1[2] * omegas[1] + g2[2] * omegas[2] + g3[2] * omegas[3]
+            )
+            self._wrench_scalars = (fz, tx, ty, tz)
             self._propulsion_dirty = False
             return
 
@@ -465,7 +517,8 @@ class SimulationCore:
         t2, w2, i2 = eval_fast(c2, allow_low_throttle_extrapolation=allow_low)
         t3, w3, i3 = eval_fast(c3, allow_low_throttle_extrapolation=allow_low)
 
-        self._motor_thrusts = (t0, t1, t2, t3)
+        rho = self._density_ratio
+        self._motor_thrusts = (rho * t0, rho * t1, rho * t2, rho * t3)
         self._motor_omegas = (w0, w1, w2, w3)
         self._total_current_a = i0 + i1 + i2 + i3
         self._wrench_scalars = self._compute_wrench_from_propulsion(
@@ -473,59 +526,76 @@ class SimulationCore:
         )
         self._propulsion_dirty = False
 
+    def _aero_wrench(self, t_cur: float) -> tuple[float, float, float, float, float, float]:
+        """Body FLU environment wrench at the current state."""
+        if self._fast_aero is not None:
+            return self._fast_aero.compute_body_wrench_tuple(self._y, self._wrench_scalars[0])
+        if isinstance(self.env_forces, ZeroEnvironmentForces):
+            return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        env = self.env_forces.compute_wrench(self._materialize_state(t_cur))
+        force_b = quat_rotate_vector_inverse(self._y[6:10], env.force_w_n)
+        return (*force_b.tolist(), *(float(v) for v in env.torque_b_n_m))  # type: ignore[return-value]
+
     def _sample_accel_at(self, t_cur: float) -> None:
-        """Sample virtual accelerometer including physical ground normal force when grounded."""
+        """Sample the virtual accelerometer, including ground reaction forces."""
         if self._propulsion_dirty:
             self._update_cached_propulsion()
-        fz, tx, ty, tz = self._wrench_scalars
-        y = self._y
-
-        if self._zero_env or self._fast_aero is not None:
+        accel_w: tuple[float, ...]
+        alpha_b: tuple[float, ...]
+        if self._grounded_static:
+            accel_w = alpha_b = (0.0, 0.0, 0.0)
+        elif self._contact_accel is not None:
+            accel_w, alpha_b = self._contact_accel
+        else:
+            fz, tx, ty, tz = self._wrench_scalars
+            ax, ay, az, tax, tay, taz = self._aero_wrench(t_cur)
+            p, q = self._y[10], self._y[11]
             j = self.engine._j_flat
             ji = self.engine._ji_flat
-            if self._fast_aero is not None:
-                ax, ay, az, tax, tay, taz = self._fast_aero.compute_body_wrench_tuple(y, fz)
-            else:
-                ax, ay, az, tax, tay, taz = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
             dy = compute_state_derivative_tuple(
-                y,
+                self._y,
                 inv_mass=self.engine._inv_mass,
                 j00=j[0], j01=j[1], j02=j[2], j10=j[3], j11=j[4], j12=j[5], j20=j[6], j21=j[7], j22=j[8],
                 ji00=ji[0], ji01=ji[1], ji02=ji[2], ji10=ji[3], ji11=ji[4], ji12=ji[5], ji20=ji[6], ji21=ji[7], ji22=ji[8],
-                fbx=ax, fby=ay, fbz=fz + az, tbx=tx + tax, tby=ty + tay, tbz=tz + taz,
+                fbx=ax, fby=ay, fbz=fz + az,
+                tbx=tx + tax - q * self._gyro_h_z, tby=ty + tay + p * self._gyro_h_z, tbz=tz + taz,
                 gravity_m_s2=self.config.gravity_m_s2,
             )
-            ax_w, ay_w, az_w = dy[3], dy[4], dy[5]
-            ap_b, aq_b, ar_b = dy[10], dy[11], dy[12]
-        else:
-            snap = self._materialize_state(t_cur)
-            deriv = evaluate_state_derivative(
-                snap,
-                props=self.props,
-                force_b_n=(0.0, 0.0, fz),
-                torque_b_n_m=(tx, ty, tz),
-                gravity_m_s2=self.config.gravity_m_s2,
-                env_forces=self.env_forces,
-            )
-            ax_w, ay_w, az_w = float(deriv[3]), float(deriv[4]), float(deriv[5])
-            ap_b, aq_b, ar_b = float(deriv[10]), float(deriv[11]), float(deriv[12])
+            accel_w, alpha_b = dy[3:6], dy[10:13]
 
-        # Physical ground normal reaction force: resting on floor with net downward force -> a_W = 0
-        if (
-            self.config.enable_ground_plane
-            and y[2] <= self.config.ground_z_m + 1e-9
-            and y[5] <= 1e-9
-            and az_w < 0.0
-        ):
-            ax_w, ay_w, az_w = 0.0, 0.0, 0.0
-            ap_b, aq_b, ar_b = 0.0, 0.0, 0.0
-
-        snap_now = self._materialize_state(t_cur)
         self.sensors.sample_accelerometer(
-            snap_now,
-            linear_accel_w_m_s2=(ax_w, ay_w, az_w),
-            angular_accel_b_rad_s2=(ap_b, aq_b, ar_b),
+            self._materialize_state(t_cur),
+            linear_accel_w_m_s2=accel_w,
+            angular_accel_b_rad_s2=alpha_b,
         )
+
+    def _update_battery(self, dt_sub: float, t_next: float, events: list[SimEvent]) -> None:
+        soc, v_term, curr = self.battery.step_fast(self._total_current_a, dt_sub)
+        self._batt_tuple = (soc, v_term, curr)
+        if v_term <= self.battery.config.low_voltage_warning_v and not self._low_batt_warned:
+            self._low_batt_warned = True
+            events.append(
+                SimEvent(
+                    time_s=t_next,
+                    event_type=SimEventType.LOW_BATTERY_WARNING,
+                    message=f"Battery voltage dropped to {v_term:.2f} V.",
+                )
+            )
+        if v_term <= self.battery.config.min_terminal_voltage_v:
+            self._sag_time_s += dt_sub
+        else:
+            self._sag_time_s = 0.0
+        if soc <= 0.0 or self._sag_time_s >= self.config.depletion_hold_s:
+            self._depleted = True
+        if self._depleted and not self._depleted_warned:
+            self._depleted_warned = True
+            events.append(
+                SimEvent(
+                    time_s=t_next,
+                    event_type=SimEventType.BATTERY_DEPLETED,
+                    message="Battery depleted (SOC=0 or cutoff reached).",
+                )
+            )
 
     def _integrate_substep(
         self,
@@ -538,84 +608,70 @@ class SimulationCore:
             self._update_cached_propulsion(dt_sub=dt_sub)
         elif self._propulsion_dirty:
             self._update_cached_propulsion(dt_sub=0.0)
-
-        soc, v_term, curr = self.battery.step_fast(self._total_current_a, dt_sub)
-        self._batt_tuple = (soc, v_term, curr)
-        if v_term <= self.battery.config.low_voltage_warning_v and not self._low_batt_warned:
-            self._low_batt_warned = True
-            events.append(
-                SimEvent(
-                    time_s=t_next,
-                    event_type=SimEventType.LOW_BATTERY_WARNING,
-                    message=f"Battery voltage dropped to {v_term:.2f} V.",
-                )
-            )
-        if (soc <= 0.0 or v_term <= self.battery.config.min_terminal_voltage_v) and not self._depleted_warned:
-            self._depleted_warned = True
-            events.append(
-                SimEvent(
-                    time_s=t_next,
-                    event_type=SimEventType.BATTERY_DEPLETED,
-                    message="Battery depleted (SOC=0 or cutoff reached).",
-                )
-            )
+        self._update_battery(dt_sub, t_next, events)
+        if self._fast_aero is not None and not self.config.atmosphere.is_still_air:
+            self._fast_aero.wind_w = self.wind.step(dt_sub)
 
         fz, tx, ty, tz = self._wrench_scalars
-        if (self._zero_env or self._fast_aero is not None) and self.engine.method == "rk4":
-            y_next = self.engine.rk4_step_tuple(
-                self._y,
-                fbx=0.0,
-                fby=0.0,
-                fbz=fz,
-                tbx=tx,
-                tby=ty,
-                tbz=tz,
-                dt_s=dt_sub,
-                aero_fn=(
-                    self._fast_aero.compute_body_wrench_tuple
-                    if self._fast_aero is not None
-                    else None
-                ),
-                total_thrust_n=fz,
+        y = self._y
+        ground_z = self.config.ground_z_m
+        near_ground = self.config.enable_ground_plane and y[2] < ground_z + 0.1
+        self._grounded_static = False
+        self._contact_accel = None
+
+        if near_ground and y[2] <= ground_z + 1.0e-4:
+            ax, ay, az, tax, tay, taz = self._aero_wrench(t_next - dt_sub)
+            if self.contact.is_static(y, (ax, ay, fz + az, tx + tax, ty + tay, tz + taz)):
+                self._y = self.contact.rest_state(y)
+                self._grounded_static = True
+                self._note_contact(t_next, events)
+                return
+
+        if self.engine.fast_step is not None:
+            y_next = self.engine.fast_step(
+                y, (0.0, 0.0, fz, tx, ty, tz), dt_sub, fz, self._gyro_h_z
             )
         else:
-            cur_snap = self._materialize_state(t_next - dt_sub)
             next_snap = self.engine.step_with_wrench(
-                cur_snap,
+                self._materialize_state(t_next - dt_sub),
                 force_b_n=(0.0, 0.0, fz),
-                torque_b_n_m=(tx, ty, tz),
+                torque_b_n_m=(tx - y[11] * self._gyro_h_z, ty + y[10] * self._gyro_h_z, tz),
                 dt_s=dt_sub,
                 motor_omega_rad_s=self._motor_omegas,
                 motor_thrust_n=self._motor_thrusts,
                 next_time_s=t_next,
             )
-            y_next = tuple(float(v) for v in next_snap.to_ode_vector())
+            y_next = tuple(next_snap.to_ode_vector().tolist())
 
-        if self.config.enable_ground_plane and y_next[2] < self.config.ground_z_m:
-            y_next = (
-                y_next[0],
-                y_next[1],
-                self.config.ground_z_m,
-                0.0,
-                0.0,
-                max(0.0, y_next[5]),
-                y_next[6],
-                y_next[7],
-                y_next[8],
-                y_next[9],
-                0.0,
-                0.0,
-                0.0,
-            )
-            events.append(
-                SimEvent(
-                    time_s=t_next,
-                    event_type=SimEventType.GROUND_CONTACT,
-                    message=f"Ground contact at z={self.config.ground_z_m:.3f} m.",
+        if near_ground:
+            resolved = self.contact.resolve(y_next)
+            if resolved is not None:
+                y_next = resolved
+                inv_dt = 1.0 / dt_sub
+                self._contact_accel = (
+                    tuple((b - a) * inv_dt for a, b in zip(y[3:6], y_next[3:6])),
+                    tuple((b - a) * inv_dt for a, b in zip(y[10:13], y_next[10:13])),
                 )
-            )
+                self._note_contact(t_next, events)
+            elif self._in_contact and y_next[2] > ground_z + self.contact.reach_m:
+                self._in_contact = False
+        elif self._in_contact:
+            self._in_contact = False
 
         self._y = y_next
+
+    def _note_contact(self, t_next: float, events: list[SimEvent]) -> None:
+        """Emit one GROUND_CONTACT event per touchdown (not one per physics tick)."""
+        if self._in_contact:
+            return
+        self._in_contact = True
+        events.append(
+            SimEvent(
+                time_s=t_next,
+                event_type=SimEventType.GROUND_CONTACT,
+                message=f"Ground contact at z={self.config.ground_z_m:.3f} m.",
+            )
+        )
 
     def _run_one_physics_tick(
         self,
@@ -653,7 +709,9 @@ class SimulationCore:
         accel_trig = self.scheduler.trigger("accel")
         ctrl_trig = self.scheduler.trigger("controller")
         telem_trig = self.scheduler.trigger("telemetry")
-        dt_ctrl = 1.0 / self.config.controller_hz
+        g_due = gyro_trig.next_due_s
+        a_due = accel_trig.next_due_s
+        c_due = ctrl_trig.next_due_s
 
         ctrl_runs = 0
         gyro_runs = 0
@@ -661,83 +719,40 @@ class SimulationCore:
 
         t_cur = t_start
         while True:
-            # Fire gyro, accel, and controller at exact scheduled time t_cur (< t_end)
-            if gyro_trig.should_fire(t_cur):
+            # Fire gyro, accel, and controller at exact scheduled time t_cur. The pass at
+            # t_end samples sensors only, so state & sensor timestamps align on the boundary.
+            t_tol = t_cur + 1e-12
+            at_end = t_cur >= t_end - 1e-12
+            if t_tol >= g_due:
                 gyro_trig.mark_fired()
-                self.sensors.sample_gyro_raw((self._y[10], self._y[11], self._y[12]), t_cur)
+                g_due = gyro_trig.next_due_s
+                self.sensors.sample_gyro_raw(self._y[10:13], t_cur)
                 gyro_runs += 1
 
-            if accel_trig.should_fire(t_cur):
+            if t_tol >= a_due:
                 accel_trig.mark_fired()
+                a_due = accel_trig.next_due_s
                 self._sample_accel_at(t_cur)
                 accel_runs += 1
 
-            if ctrl_trig.should_fire(t_cur):
-                ctrl_trig.mark_fired()
-                is_depleted = (
-                    self._batt_tuple[0] <= 0.0
-                    or self._batt_tuple[1] <= self.battery.config.min_terminal_voltage_v
-                )
-                if rc_command is not None:
-                    ctrl_out = self.controller.step_rc_command(
-                        rc_command,
-                        self.sensors.gyro._last_reading,
-                        armed=armed and (not is_depleted),
-                        failsafe_active=failsafe_active,
-                        dt_s=dt_ctrl,
-                    )
-                else:
-                    assert act is not None
-                    ctrl_out = self.controller.step_action_box(
-                        act,
-                        self.sensors.gyro._last_reading,
-                        armed=armed and (not is_depleted),
-                        failsafe_active=failsafe_active,
-                        dt_s=dt_ctrl,
-                    )
-                self._last_ctrl_out = ctrl_out
-                mc = ctrl_out.motor_commands
-                self._held_motor_commands = (float(mc[0]), float(mc[1]), float(mc[2]), float(mc[3]))
-                self._propulsion_dirty = True
-                ctrl_runs += 1
-                if ctrl_out.mixer.is_saturated:
-                    events.append(
-                        SimEvent(
-                            time_s=t_cur,
-                            event_type=SimEventType.MIXER_SATURATED,
-                            message="Motor mixer reached saturation limit.",
-                        )
-                    )
-
-            # Find earliest subsystem event strictly inside (t_cur, t_end)
-            next_t = t_end
-            g_due = gyro_trig.next_due_s
-            if g_due < next_t - 1e-12:
-                next_t = g_due
-            a_due = accel_trig.next_due_s
-            if a_due < next_t - 1e-12:
-                next_t = a_due
-            c_due = ctrl_trig.next_due_s
-            if c_due < next_t - 1e-12:
-                next_t = c_due
-
-            dt_sub = next_t - t_cur
-            if dt_sub > 1e-15:
-                self._integrate_substep(dt_sub, next_t, events)
-            t_cur = next_t
-
-            if t_cur >= t_end - 1e-12:
+            if at_end:
                 break
 
-        # Sample gyro/accel due right on the t_end tick boundary so state & sensor timestamps align
-        if gyro_trig.should_fire(t_end):
-            gyro_trig.mark_fired()
-            self.sensors.sample_gyro_raw((self._y[10], self._y[11], self._y[12]), t_end)
-            gyro_runs += 1
-        if accel_trig.should_fire(t_end):
-            accel_trig.mark_fired()
-            self._sample_accel_at(t_end)
-            accel_runs += 1
+            if t_tol >= c_due:
+                ctrl_trig.mark_fired()
+                c_due = ctrl_trig.next_due_s
+                self._run_controller(act, rc_command, armed, failsafe_active, t_cur, events)
+                ctrl_runs += 1
+
+            # Advance to the earliest subsystem event inside (t_cur, t_end)
+            next_t = min(g_due, a_due, c_due)
+            if next_t >= t_end - 1e-12:
+                next_t = t_end
+            dt_sub = next_t - t_cur
+            if dt_sub > 1e-15:
+                # Round away clock float noise so dt-keyed coefficient caches hit.
+                self._integrate_substep(round(dt_sub, 15), next_t, events)
+            t_cur = next_t
 
         # Record telemetry frame at exact scheduled timestamp t_end
         if self.config.record_flight_log and telem_trig.should_fire(t_end):
@@ -770,6 +785,40 @@ class SimulationCore:
             )
 
         return ctrl_runs, gyro_runs, accel_runs
+
+    def _run_controller(
+        self,
+        act: NDArray[np.float64] | None,
+        rc_command: NormalizedRCCommand | None,
+        armed: bool,
+        failsafe_active: bool,
+        t_cur: float,
+        events: list[SimEvent],
+    ) -> None:
+        """Run one flight-controller tick on the held gyro sample and latch motor commands."""
+        gyro = self.sensors.gyro._last_reading
+        dt_ctrl = 1.0 / self.config.controller_hz
+        armed = armed and not self._depleted
+        if rc_command is not None:
+            ctrl_out = self.controller.step_rc_command(
+                rc_command, gyro, armed=armed, failsafe_active=failsafe_active, dt_s=dt_ctrl
+            )
+        else:
+            assert act is not None
+            ctrl_out = self.controller.step_action_box(
+                act, gyro, armed=armed, failsafe_active=failsafe_active, dt_s=dt_ctrl
+            )
+        self._last_ctrl_out = ctrl_out
+        self._held_motor_commands = tuple(ctrl_out.motor_commands.tolist())  # type: ignore[assignment]
+        self._propulsion_dirty = True
+        if ctrl_out.mixer.is_saturated:
+            events.append(
+                SimEvent(
+                    time_s=t_cur,
+                    event_type=SimEventType.MIXER_SATURATED,
+                    message="Motor mixer reached saturation limit.",
+                )
+            )
 
     def step_physics(
         self,

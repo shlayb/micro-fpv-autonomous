@@ -83,13 +83,11 @@ class RateAntiWindupIntegrator:
         if (not airmode) and throttle < self.config.min_throttle_for_i:
             return self.state
 
-        err = np.asarray(error_rad_s, dtype=np.float64)
-        ki_arr = np.asarray(ki, dtype=np.float64)
-        if err.shape != (3,) or ki_arr.shape != (3,):
+        if len(error_rad_s) != 3 or len(ki) != 3:  # type: ignore[arg-type]
             raise ValueError("error_rad_s and ki must each have shape (3,).")
 
         for axis in range(3):
-            delta = float(ki_arr[axis]) * float(err[axis]) * dt_s
+            delta = float(ki[axis]) * float(error_rad_s[axis]) * dt_s  # type: ignore[index]
             cur = float(self._i_term[axis])
             if (
                 mixer_saturated

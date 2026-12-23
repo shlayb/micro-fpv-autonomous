@@ -101,6 +101,7 @@ class TheveninBatteryModel:
         self._soc: float = 1.0
         self._v_pol: float = 0.0
         self._last_current_a: float = 0.0
+        self._unloaded_v: float | None = None  # cache, invalidated whenever SOC or V_pol change
         self._temperature_c: float = self.config.ambient_temperature_c
 
     def ocv_at_soc(self, soc: float) -> float:
@@ -145,6 +146,7 @@ class TheveninBatteryModel:
         self._soc = float(initial_soc)
         self._v_pol = 0.0
         self._last_current_a = 0.0
+        self._unloaded_v = None
         self._temperature_c = (
             self.config.ambient_temperature_c
             if ambient_temperature_c is None
@@ -160,6 +162,7 @@ class TheveninBatteryModel:
         if curr < 0.0 or not math.isfinite(curr):
             raise ValueError(f"current_draw_a must be finite and non-negative, got {current_draw_a!r}.")
 
+        self._unloaded_v = None
         # Coulomb counting
         new_soc = self._soc - (curr * dt_s) / self._capacity_coulombs
         self._soc = 0.0 if new_soc < 0.0 else (1.0 if new_soc > 1.0 else new_soc)
@@ -175,6 +178,26 @@ class TheveninBatteryModel:
         self._last_current_a = curr
         return self.state
 
+    @property
+    def unloaded_voltage_v(self) -> float:
+        """Terminal voltage at zero current: OCV minus the present polarization voltage [V]."""
+        if self._unloaded_v is None:
+            self._unloaded_v = self._ocv(self._soc) - self._v_pol
+        return self._unloaded_v
+
+    def _ocv(self, soc: float) -> float:
+        """Piecewise-linear OCV lookup (scalar equivalent of `ocv_at_soc`)."""
+        knots = self.config.soc_knots
+        volts = self.config.ocv_knots_v
+        if soc <= knots[0]:
+            return volts[0]
+        for i in range(len(knots) - 1, 0, -1):
+            lo = knots[i - 1]
+            if soc >= lo:
+                frac = min(1.0, (soc - lo) / (knots[i] - lo))
+                return volts[i - 1] + frac * (volts[i] - volts[i - 1])
+        return volts[0]
+
     def step_fast(self, current_draw_a: float, dt_s: float) -> tuple[float, float, float]:
         """Allocation-free battery step returning `(soc, terminal_voltage_v, current_a)`."""
         curr = float(current_draw_a)
@@ -188,21 +211,8 @@ class TheveninBatteryModel:
             self._v_pol = 0.0
         self._last_current_a = curr
 
-        # Piecewise-linear OCV interpolation over small 8-knot tuple
-        s = self._soc
-        sk = self.config.soc_knots
-        ok = self.config.ocv_knots_v
-        if s <= sk[0]:
-            ocv = ok[0]
-        elif s >= sk[-1]:
-            ocv = ok[-1]
-        else:
-            ocv = ok[-1]
-            for i in range(len(sk) - 1):
-                if sk[i] <= s <= sk[i + 1]:
-                    ocv = ok[i] + ((s - sk[i]) / (sk[i + 1] - sk[i])) * (ok[i + 1] - ok[i])
-                    break
-        v_term = ocv - curr * self.config.r0_ohm - self._v_pol
+        self._unloaded_v = self._ocv(self._soc) - self._v_pol
+        v_term = self._unloaded_v - curr * self.config.r0_ohm
         if v_term < self.config.min_terminal_voltage_v:
             v_term = self.config.min_terminal_voltage_v
         return (self._soc, v_term, curr)

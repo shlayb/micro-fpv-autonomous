@@ -13,6 +13,7 @@ any configured `sample_rate_hz` (e.g., per-vehicle 4,000 Hz controller rate).
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from typing import Protocol
 
 import numpy as np
@@ -226,12 +227,15 @@ class ThreeAxisFilterChain:
         arr = np.asarray(vec3, dtype=np.float64)
         if arr.shape != (3,):
             raise ValueError(f"Expected 3-vector, got shape {arr.shape}.")
-        out = np.empty(3, dtype=np.float64)
-        for i in range(3):
-            val = float(arr[i])
-            for flt in self._stages[i]:
+        return np.array(self.apply_scalars(arr.tolist()), dtype=np.float64)
+
+    def apply_scalars(self, vec3: Sequence[float]) -> list[float]:
+        """Filter three plain floats (controller hot path, same arithmetic as `apply`)."""
+        out = []
+        for val, stages in zip(vec3, self._stages):
+            for flt in stages:
                 val = flt.apply(val)
-            out[i] = val
+            out.append(val)
         return out
 
     def reset(self, initial_vec3: ArrayLike = (0.0, 0.0, 0.0)) -> None:

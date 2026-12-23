@@ -69,8 +69,8 @@ class ComplementaryAttitudeEstimator:
         if dt_s <= 0.0:
             raise ValueError(f"dt_s must be positive, got {dt_s!r}.")
 
-        ox, oy, oz = float(gyro_rad_s[0]), float(gyro_rad_s[1]), float(gyro_rad_s[2])
-        ax, ay, az = float(accel_m_s2[0]), float(accel_m_s2[1]), float(accel_m_s2[2])
+        ox, oy, oz = np.asarray(gyro_rad_s).tolist()
+        ax, ay, az = np.asarray(accel_m_s2).tolist()
 
         accel_norm = math.sqrt(ax * ax + ay * ay + az * az)
         g_ratio = accel_norm * self._inv_g

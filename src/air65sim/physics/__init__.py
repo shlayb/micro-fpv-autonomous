@@ -1,6 +1,12 @@
 """Physics & propulsion package (Phases 1-2 & Phase 4 battery implemented)."""
 
 from air65sim.physics.aerodynamics import WhoopAerodynamicsConfig, WhoopAerodynamicsModel
+from air65sim.physics.atmosphere import (
+    RHO_ISA_SEA_LEVEL_KG_M3,
+    AtmosphereConfig,
+    WindModel,
+    air_density_kg_m3,
+)
 from air65sim.physics.battery import (
     DEFAULT_LIHV_1S_OCV_V,
     DEFAULT_LIHV_1S_SOC_KNOTS,
@@ -39,6 +45,7 @@ from air65sim.physics.esc import (
     AdaptedBenchThrottle,
     motor_command_to_bench_throttle_pct,
 )
+from air65sim.physics.ground_contact import GroundContactConfig, GroundContactSolver
 from air65sim.physics.integrator import (
     IntegratorMethod,
     PhysicsEngine,
@@ -46,6 +53,7 @@ from air65sim.physics.integrator import (
     rk4_step,
 )
 from air65sim.physics.motor import (
+    ESTIMATED_KQ_N_M_PER_RAD_S2,
     DynamicMotorBank,
     DynamicMotorConfig,
     MotorBenchEvaluation,
@@ -94,6 +102,13 @@ from air65sim.physics.rigid_body import (
 
 __all__ = [
     "AdaptedBenchThrottle",
+    "AtmosphereConfig",
+    "ESTIMATED_KQ_N_M_PER_RAD_S2",
+    "GroundContactConfig",
+    "GroundContactSolver",
+    "RHO_ISA_SEA_LEVEL_KG_M3",
+    "WindModel",
+    "air_density_kg_m3",
     "BodyWrench",
     "DEFAULT_ARENA_GATES",
     "DEFAULT_LIHV_1S_OCV_V",

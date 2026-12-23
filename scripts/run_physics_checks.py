@@ -27,6 +27,7 @@ from air65sim.physics.dynamics_6dof import (
     rotational_kinetic_energy_j,
 )
 from air65sim.physics.integrator import PhysicsEngine
+from air65sim.physics.motor import ESTIMATED_KQ_N_M_PER_RAD_S2
 from air65sim.physics.propeller import QuadXMotorLayout, aggregate_motor_wrench
 from air65sim.physics.quaternion import quat_angular_error_rad, quat_from_euler_xyz, quat_norm
 from air65sim.physics.rigid_body import estimate_air65_component_inertia
@@ -122,7 +123,7 @@ def run_physics_checks(project_root: Path) -> int:
     # 4. Timestep convergence sweep at 2,000 / 5,000 / 10,000 / 20,000 Hz vs SciPy DOP853
     duration_s = 0.2
     kq_est = TrackedParameter[float](
-        value=1.0e-10,
+        value=ESTIMATED_KQ_N_M_PER_RAD_S2,
         unit="N*m/(rad/s)^2",
         status=ProvenanceStatus.ESTIMATED,
         notes="Convergence test excitation torque coefficient only.",

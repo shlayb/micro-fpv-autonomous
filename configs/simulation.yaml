@@ -36,3 +36,14 @@ coordinates:
   internal_units: "SI"
   angular_unit: "rad"
   angular_rate_unit: "rad/s"
+
+# Ambient air at the flight site. Thrust, prop torque, and drag scale with air density.
+# Example for an Indonesian lowland afternoon (about 7 % less thrust than ISA):
+#   air_temperature_c: 32.0, relative_humidity: 0.70
+environment:
+  air_temperature_c: 15.0
+  air_pressure_pa: 101325.0
+  relative_humidity: 0.0
+  wind_w_m_s: [0.0, 0.0, 0.0]  # steady wind velocity, World ENU
+  gust_std_m_s: 0.0            # per-axis RMS turbulence
+  gust_time_constant_s: 0.5
