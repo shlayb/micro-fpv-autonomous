@@ -1,0 +1,49 @@
+"""Gate-race training aids: random-leg starts and the speed rule."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from air65sim.core import RigidBodyState
+from air65sim.rl.visual_env import VirtualEcosystemEnvConfig, VirtualEcosystemGymEnv
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+COAST = np.array([0.0, 0.0, 0.0, -0.4], dtype=np.float32)
+
+
+def _env(**kwargs) -> VirtualEcosystemGymEnv:
+    config = VirtualEcosystemEnvConfig(observation_mode="telemetry_only", **kwargs)
+    return VirtualEcosystemGymEnv(project_root=PROJECT_ROOT, config=config)
+
+
+def test_default_env_always_takes_off_from_the_ground() -> None:
+    env = _env()
+    for seed in range(5):
+        env.reset(seed=seed)
+        assert env.ecosystem.sim.state.position_w[2] == 0.0
+        assert env._gate_tracker.gates_passed == 0
+
+
+def test_random_leg_start_covers_every_leg_without_crediting_skipped_gates() -> None:
+    env = _env(random_leg_start_prob=1.0)
+    legs = set()
+    for seed in range(20):
+        env.reset(seed=seed)
+        legs.add(env._gate_tracker.gates_passed)
+        _, reward, terminated, _, info = env.step(COAST)
+        assert not terminated
+        assert info["gates_passed"] == 0
+        assert abs(reward) < 10.0  # no bonus for being placed mid-course
+    assert legs == {1, 2, 3, 4}
+
+
+@pytest.mark.parametrize(("speed", "penalized"), [(1.5, False), (4.0, True)])
+def test_overspeed_is_penalized_only_above_the_soft_limit(speed, penalized) -> None:
+    env = _env()
+    start = RigidBodyState.zeros(position_w=(0.0, -1.0, 0.9), velocity_w=(0.0, speed, 0.0))
+    env.reset(seed=0, options={"initial_state": start})
+    _, _, _, _, info = env.step(COAST)
+    assert (info["reward_components"]["overspeed_penalty"] < -1.0) is penalized

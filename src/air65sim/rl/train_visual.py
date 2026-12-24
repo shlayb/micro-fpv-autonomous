@@ -19,7 +19,7 @@ from __future__ import annotations
 import argparse
 import math
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -393,6 +393,7 @@ def train_visual_ppo(
     eval_freq: int | None = None,
     resume_checkpoint: str | Path | None = None,
     reset_log_std: bool = False,
+    random_leg_start_prob: float = 0.5,
     device: str = "auto",
     verbose: int = 1,
 ) -> VisualPPOTrainResult:
@@ -438,6 +439,7 @@ def train_visual_ppo(
         mavlink_latency_ms=latency_ms,
         video_latency_ms=latency_ms,
         rc_latency_ms=0.5 * latency_ms,
+        random_leg_start_prob=float(random_leg_start_prob) if task == "gate_race" else 0.0,
         domain_randomization=domain_randomization or DomainRandomizationConfig(enabled=False),
     )
     # Only raw-pixel end-to-end mode uses MultiInputPolicy + Dict image space
@@ -632,7 +634,8 @@ def train_visual_ppo(
         if active_eval_freq > 0:
             best_cb = BestVisualPolicyEvalCallback(
                 project_root=root,
-                env_config=active_env_cfg,
+                # Evaluation always flies the whole course from the ground
+                env_config=replace(active_env_cfg, random_leg_start_prob=0.0),
                 best_checkpoint_stem=best_stem,
                 eval_freq_timesteps=active_eval_freq,
                 n_eval_episodes=4,
@@ -789,6 +792,13 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="When resuming from a hover checkpoint into gate_race, reset policy action log_std for exploration.",
     )
+    parser.add_argument(
+        "--random-leg-prob",
+        type=float,
+        default=0.5,
+        help="Fraction of gate_race training episodes that start in flight at a random later leg "
+        "(default 0.5; 0 = always take off from the ground). Evaluation is unaffected.",
+    )
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument(
         "--no-subproc",
@@ -830,6 +840,7 @@ def main(argv: list[str] | None = None) -> int:
         eval_freq=args.eval_freq,
         resume_checkpoint=args.resume,
         reset_log_std=args.reset_std,
+        random_leg_start_prob=args.random_leg_prob,
         device=args.device,
         verbose=args.verbose,
     )
