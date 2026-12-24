@@ -394,6 +394,7 @@ def train_visual_ppo(
     resume_checkpoint: str | Path | None = None,
     reset_log_std: bool = False,
     random_leg_start_prob: float = 0.5,
+    learning_rate: float | None = None,
     device: str = "auto",
     verbose: int = 1,
 ) -> VisualPPOTrainResult:
@@ -490,6 +491,9 @@ def train_visual_ppo(
     ppo_kwargs: dict[str, Any] = dict(rl_cfg.ppo_hyperparameters)
     if ppo_overrides:
         ppo_kwargs.update(ppo_overrides)
+
+    if learning_rate is not None:
+        ppo_kwargs["learning_rate"] = float(learning_rate)
 
     lr_end = ppo_kwargs.pop("lr_end", None)
     log_std_init = ppo_kwargs.pop("log_std_init", -1.2)
@@ -799,6 +803,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Fraction of gate_race training episodes that start in flight at a random later leg "
         "(default 0.5; 0 = always take off from the ground). Evaluation is unaffected.",
     )
+    parser.add_argument(
+        "--learning-rate",
+        type=float,
+        default=None,
+        help="Initial learning rate, decayed linearly (default: from the RL config). "
+        "Use about 1e-4 when resuming from a good policy.",
+    )
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument(
         "--no-subproc",
@@ -841,6 +852,7 @@ def main(argv: list[str] | None = None) -> int:
         resume_checkpoint=args.resume,
         reset_log_std=args.reset_std,
         random_leg_start_prob=args.random_leg_prob,
+        learning_rate=args.learning_rate,
         device=args.device,
         verbose=args.verbose,
     )

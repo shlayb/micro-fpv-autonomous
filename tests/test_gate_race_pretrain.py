@@ -1,0 +1,46 @@
+"""Scripted gate-race teacher and imitation pretraining."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from stable_baselines3 import PPO
+
+from air65sim.rl.pretrain import GateRaceTeacher, pretrain_gate_race
+from air65sim.rl.visual_env import VirtualEcosystemEnvConfig, VirtualEcosystemGymEnv
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+CONFIG = VirtualEcosystemEnvConfig(observation_mode="telemetry_only", max_episode_steps=240)
+
+
+def test_teacher_completes_the_course_and_lands() -> None:
+    """Also proves the course stays flyable under the current physics and reward."""
+    env = VirtualEcosystemGymEnv(project_root=PROJECT_ROOT, config=CONFIG)
+    teacher = GateRaceTeacher(env)
+    env.reset(seed=1)
+    done, total = False, 0.0
+    while not done:
+        _, reward, terminated, truncated, info = env.step(teacher.action())
+        total += reward
+        done = terminated or truncated
+    assert info["gates_passed"] == 4
+    assert info["landed_safely"]
+    assert total > 500.0
+
+
+def test_pretraining_writes_a_resumable_checkpoint(tmp_path: Path) -> None:
+    checkpoint = pretrain_gate_race(
+        project_root=PROJECT_ROOT,
+        output_dir=tmp_path,
+        env_config=CONFIG,
+        n_envs=2,
+        rounds=2,
+        steps_per_round=80,
+        epochs_per_round=1,
+        use_subproc=False,
+    )
+    assert PPO.load(str(checkpoint), device="cpu").observation_space == CONFIG_SPACE
+    assert checkpoint.with_name(f"{checkpoint.stem}_vecnormalize.pkl").is_file()
+
+
+CONFIG_SPACE = VirtualEcosystemGymEnv(project_root=PROJECT_ROOT, config=CONFIG).observation_space
