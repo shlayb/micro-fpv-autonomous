@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import math
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -235,11 +236,11 @@ def pretrain_gate_race(
     output_dir: str | Path | None = None,
     env_config: VirtualEcosystemEnvConfig | None = None,
     n_envs: int = 8,
-    rounds: int = 10,
-    steps_per_round: int = 4_000,
-    epochs_per_round: int = 25,
-    obs_history: int = 1,
-    net_arch: list[int] | None = None,
+    rounds: int = 20,
+    steps_per_round: int = 8_000,
+    epochs_per_round: int = 10,
+    obs_history: int = 10,  # half a second: enough to infer speed from motion and sticks
+    net_arch: Sequence[int] = (256, 256),
     log_std: float = -2.3,  # stick noise 0.1; at 0.2 the student rarely clears a gate
     seed: int = 42,
     use_subproc: bool = True,
@@ -263,7 +264,7 @@ def pretrain_gate_race(
     try:
         venv = VecNormalize(base, norm_obs=True, norm_reward=True, clip_obs=10.0, gamma=gamma)
         venv.seed(seed)
-        arch = [int(h) for h in (net_arch or hyper.get("net_arch", [128, 128]))]
+        arch = [int(h) for h in net_arch]
         model = PPO(
             "MlpPolicy",
             venv,
@@ -394,14 +395,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Imitate a scripted autopilot before PPO training.")
     parser.add_argument("--project-root", type=Path, default=Path(__file__).resolve().parents[3])
     parser.add_argument("--n-envs", type=int, default=8)
-    parser.add_argument("--rounds", type=int, default=10)
-    parser.add_argument("--steps-per-round", type=int, default=4_000)
-    parser.add_argument("--epochs-per-round", type=int, default=25)
+    parser.add_argument("--rounds", type=int, default=20)
+    parser.add_argument("--steps-per-round", type=int, default=8_000)
+    parser.add_argument("--epochs-per-round", type=int, default=10)
     parser.add_argument(
-        "--obs-history", type=int, default=1, help="Recent observations the policy sees."
+        "--obs-history", type=int, default=10, help="Recent observations the policy sees."
     )
     parser.add_argument(
-        "--net-arch", type=int, nargs="+", default=None, help="Hidden layers (default: RL config)."
+        "--net-arch", type=int, nargs="+", default=[256, 256], help="Hidden layer sizes."
     )
     parser.add_argument("--output-dir", type=Path, default=None)
     parser.add_argument("--seed", type=int, default=42)
