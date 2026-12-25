@@ -657,7 +657,7 @@ def train_visual_ppo(
                 env_config=replace(active_env_cfg, random_leg_start_prob=0.0),
                 best_checkpoint_stem=best_stem,
                 eval_freq_timesteps=active_eval_freq,
-                n_eval_episodes=4,
+                n_eval_episodes=10,  # with 4, a lucky flight often picked the "best" policy
                 base_seed=2000,
                 verbose=int(verbose),
             )

@@ -226,7 +226,7 @@ def pretrain_gate_race(
     rounds: int = 10,
     steps_per_round: int = 4_000,
     epochs_per_round: int = 25,
-    log_std: float = -1.6,
+    log_std: float = -2.3,  # stick noise 0.1; at 0.2 the student rarely clears a gate
     seed: int = 42,
     use_subproc: bool = True,
 ) -> Path:

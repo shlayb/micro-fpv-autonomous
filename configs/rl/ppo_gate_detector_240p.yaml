@@ -25,6 +25,7 @@ ppo_hyperparameters:
   n_steps: 1024
   batch_size: 128
   n_epochs: 10
+  target_kl: 0.02  # end an update early once the policy has moved this far
   gamma: 0.99
   gae_lambda: 0.95
   clip_range: 0.2
