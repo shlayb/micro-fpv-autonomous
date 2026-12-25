@@ -112,3 +112,21 @@ def test_resuming_uses_the_requested_seed(tmp_path: Path) -> None:
     first = train_visual_ppo(**common, seed=42)
     resumed = train_visual_ppo(**common, seed=7, resume_checkpoint=first.checkpoint_path)
     assert PPO.load(str(resumed.checkpoint_path), device="cpu").seed == 7
+
+
+def test_resuming_keeps_the_checkpoint_observation_history(tmp_path: Path) -> None:
+    common = {
+        "project_root": PROJECT_ROOT,
+        "output_dir": tmp_path,
+        "total_timesteps": 8,
+        "n_envs": 1,
+        "seed": 1,
+        "ppo_overrides": {"n_steps": 8, "batch_size": 8, "n_epochs": 1},
+        "enable_tensorboard": False,
+        "use_subproc": False,
+        "eval_freq": 0,
+        "verbose": 0,
+    }
+    first = train_visual_ppo(**common, obs_history=4)
+    resumed = train_visual_ppo(**common, resume_checkpoint=first.checkpoint_path)
+    assert PPO.load(str(resumed.checkpoint_path), device="cpu").observation_space.shape == (4 * 34,)

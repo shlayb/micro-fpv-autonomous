@@ -32,10 +32,10 @@ from air65sim.rl.domain_randomization import DomainRandomizationConfig
 from air65sim.rl.evaluate import _load_obs_normalizer
 from air65sim.rl.stage2_gate_env import STAGE2_FEATURE_NAMES, Stage2GateEnvConfig, Stage2GateRacingEnv
 from air65sim.rl.visual_env import (
-    DETECTION_FEATURE_NAMES,
     TELEMETRY_FEATURE_NAMES,
     VirtualEcosystemEnvConfig,
     VirtualEcosystemGymEnv,
+    gate_detector_obs_history,
 )
 from air65sim.utils.logging import configure_logging
 
@@ -157,7 +157,7 @@ def evaluate_phase7_policy(
     obs_rms, clip_obs, eps = _load_obs_normalizer(model_or_path, vecnormalize_path)
 
     obs_space = model.observation_space
-    s3_det_dim = len(DETECTION_FEATURE_NAMES) + len(TELEMETRY_FEATURE_NAMES)
+    det_history = gate_detector_obs_history(obs_space)
     s3_tel_dim = len(TELEMETRY_FEATURE_NAMES)
     s2_dim = len(STAGE2_FEATURE_NAMES)
 
@@ -181,7 +181,7 @@ def evaluate_phase7_policy(
             ),
             render_mode="rgb_array" if record_video_path is not None else None,
         )
-    elif isinstance(obs_space, spaces.Box) and obs_space.shape == (s3_det_dim,):
+    elif det_history is not None:
         obs_stage = "stage3_visual_fpv"
         obs_mode = "gate_detector_240p"
         is_clean = True
@@ -189,6 +189,7 @@ def evaluate_phase7_policy(
             project_root=root,
             config=VirtualEcosystemEnvConfig(
                 observation_mode="gate_detector_240p",
+                obs_history=det_history,
                 task="gate_race",
                 target_laps=target_laps,
                 yolo_weights_path=str(yolo_weights_path) if yolo_weights_path is not None else None,

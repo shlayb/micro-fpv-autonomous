@@ -44,6 +44,7 @@ from air65sim.rl.visual_env import (
     EcosystemTaskMode,
     VirtualEcosystemEnvConfig,
     VirtualEcosystemGymEnv,
+    gate_detector_obs_history,
 )
 from air65sim.utils.config import (
     load_controller_config,
@@ -436,6 +437,7 @@ def train_visual_ppo(
     resume_checkpoint: str | Path | None = None,
     reset_log_std: bool = False,
     random_leg_start_prob: float = 0.5,
+    obs_history: int | None = None,
     learning_rate: float | None = None,
     freeze_obs_norm: bool = False,
     critic_warmup_steps: int = 0,
@@ -466,9 +468,19 @@ def train_visual_ppo(
     active_seed = rl_cfg.seed if seed is None else int(seed)
     seed_everything(active_seed)
 
+    resume_path = Path(resume_checkpoint) if resume_checkpoint is not None else None
+    if resume_path is not None and not resume_path.is_file():
+        raise FileNotFoundError(f"Resume checkpoint not found: {resume_path}")
+    if obs_history is None:  # follow the checkpoint, else a single vector
+        obs_history = 1
+        if resume_path is not None and observation_mode == "gate_detector_240p":
+            saved_space = PPO.load(str(resume_path), device="cpu").observation_space
+            obs_history = gate_detector_obs_history(saved_space) or 1
+
     active_env_cfg = env_config or VirtualEcosystemEnvConfig(
         vehicle_name=veh_cfg.vehicle.id,
         observation_mode=observation_mode,
+        obs_history=int(obs_history),
         task=task,
         target_laps=int(target_laps),
         yolo_weights_path=str(yolo_weights_path) if yolo_weights_path is not None else None,
@@ -590,9 +602,6 @@ def train_visual_ppo(
     base_vec_env = SubprocVecEnv(env_fns) if spawn_subproc else DummyVecEnv(env_fns)
     gamma_val = float(ppo_kwargs.get("gamma", 0.99))
 
-    resume_path = Path(resume_checkpoint) if resume_checkpoint is not None else None
-    if resume_path is not None and not resume_path.is_file():
-        raise FileNotFoundError(f"Resume checkpoint not found: {resume_path}")
     resume_vn_path = (
         resume_path.with_name(f"{resume_path.stem}_vecnormalize.pkl")
         if resume_path is not None
@@ -885,6 +894,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Timesteps that train only the critic before the policy may change (default 0). "
         "Use 25000 right after air65sim.rl.pretrain; not needed for a PPO-trained checkpoint.",
     )
+    parser.add_argument(
+        "--obs-history",
+        type=int,
+        default=None,
+        help="Gate-detector input: number of recent 34-D vectors the policy sees "
+        "(default: same as the --resume checkpoint, else 1).",
+    )
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument(
         "--no-subproc",
@@ -927,6 +943,7 @@ def main(argv: list[str] | None = None) -> int:
         resume_checkpoint=args.resume,
         reset_log_std=args.reset_std,
         random_leg_start_prob=args.random_leg_prob,
+        obs_history=args.obs_history,
         learning_rate=args.learning_rate,
         freeze_obs_norm=args.freeze_obs_norm,
         critic_warmup_steps=args.critic_warmup,

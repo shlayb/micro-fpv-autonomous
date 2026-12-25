@@ -174,6 +174,29 @@ _TELEM_HIGH = np.array(
 )
 
 
+GATE_DETECTOR_OBS_DIM = len(DETECTION_FEATURE_NAMES) + len(TELEMETRY_FEATURE_NAMES)
+
+
+def gate_detector_obs_history(observation_space: Any) -> int | None:
+    """Number of stacked 34-D vectors in a gate-detector policy's input (None: other policy)."""
+    if not isinstance(observation_space, spaces.Box) or len(observation_space.shape) != 1:
+        return None
+    count, rest = divmod(observation_space.shape[0], GATE_DETECTOR_OBS_DIM)
+    return count if count >= 1 and rest == 0 else None
+
+
+def stack_obs_history(
+    buffer: deque[NDArray[np.float32]], vec: NDArray[np.float32], *, reset: bool
+) -> NDArray[np.float32]:
+    """Push `vec` into a `deque(maxlen=N)` and return the N vectors, newest first."""
+    if reset:
+        buffer.clear()
+    buffer.appendleft(vec)
+    while len(buffer) < (buffer.maxlen or 1):
+        buffer.append(vec)
+    return np.concatenate(list(buffer))
+
+
 def encode_mavlink_telemetry_vector(
     eco_obs: dict[str, NDArray[Any]],
     *,
@@ -244,6 +267,9 @@ class VirtualEcosystemEnvConfig:
     hfov_deg: float = 125.0
     camera_tilt_deg: float = 15.0
     frame_stack: int = 3
+    # gate_detector_240p only: observation = the last N 34-D vectors, newest first. One vector
+    # holds no speed or height; a short history lets the policy infer them, as a pilot does.
+    obs_history: int = 1
     # Optional realistic analog FPV image effects & link latency
     analog_effects_enabled: bool = False
     analog_noise_level: float = 0.0
@@ -347,6 +373,10 @@ class VirtualEcosystemEnvConfig:
             raise ValueError(
                 f"random_leg_landing_share must be in [0, 1], got {self.random_leg_landing_share!r}."
             )
+        if self.obs_history < 1:
+            raise ValueError(f"obs_history must be >= 1, got {self.obs_history!r}.")
+        if self.obs_history > 1 and self.observation_mode != "gate_detector_240p":
+            raise ValueError("obs_history > 1 is only supported with gate_detector_240p.")
         if self.frame_stack < 1:
             raise ValueError(f"frame_stack must be >= 1, got {self.frame_stack!r}.")
         if self.image_width < 36 or self.image_height < 36:
@@ -456,9 +486,9 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
         if use_gate_detector:
             # Opsi B: 18-D 240p Gate Detection features + 16-D MAVLink 20 Hz telemetry = 34-D float32
             self.observation_space: spaces.Space[Any] = spaces.Box(
-                low=np.concatenate([_DET_LOW, _TELEM_LOW]),
-                high=np.concatenate([_DET_HIGH, _TELEM_HIGH]),
-                shape=(len(DETECTION_FEATURE_NAMES) + len(TELEMETRY_FEATURE_NAMES),),
+                low=np.tile(np.concatenate([_DET_LOW, _TELEM_LOW]), cfg.obs_history),
+                high=np.tile(np.concatenate([_DET_HIGH, _TELEM_HIGH]), cfg.obs_history),
+                shape=(GATE_DETECTOR_OBS_DIM * cfg.obs_history,),
                 dtype=np.float32,
             )
         elif use_video:
@@ -487,6 +517,7 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
             [0.0, 0.0, 0.0, self._hover_throttle_action], dtype=np.float64
         )
         self._frame_buffer: deque[NDArray[np.uint8]] = deque(maxlen=cfg.frame_stack)
+        self._obs_history: deque[NDArray[np.float32]] = deque(maxlen=cfg.obs_history)
         self._last_rgb: NDArray[np.uint8] | None = None
         self._gate_collider: GateCollisionChecker | None = (
             GateCollisionChecker(cfg.gates) if cfg.enable_gate_collision else None
@@ -615,7 +646,8 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
             det_vec = encode_gate_detection_vector(det, prev_det=prev_det)
             self._prev_detection = det
             self._last_detection = det
-            return np.concatenate([det_vec, telem]).astype(np.float32)
+            vec = np.concatenate([det_vec, telem]).astype(np.float32)
+            return stack_obs_history(self._obs_history, vec, reset=reset)
 
         chw = np.transpose(hwc, (2, 0, 1)).copy()
         if reset:

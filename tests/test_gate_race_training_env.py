@@ -8,7 +8,12 @@ import numpy as np
 import pytest
 
 from air65sim.core import RigidBodyState
-from air65sim.rl.visual_env import VirtualEcosystemEnvConfig, VirtualEcosystemGymEnv
+from air65sim.rl.visual_env import (
+    GATE_DETECTOR_OBS_DIM,
+    VirtualEcosystemEnvConfig,
+    VirtualEcosystemGymEnv,
+    gate_detector_obs_history,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 COAST = np.array([0.0, 0.0, 0.0, -0.4], dtype=np.float32)
@@ -70,3 +75,28 @@ def test_landing_descent_limit_is_configurable(limit, penalized) -> None:
     hover = np.array([0.0, 0.0, 0.0, env._hover_throttle_action], dtype=np.float32)
     _, _, _, _, info = env.step(hover)
     assert (info["reward_components"]["descent_control"] < 0.0) is penalized
+
+
+def test_observation_history_holds_the_latest_vectors_newest_first() -> None:
+    def rollout(history: int) -> tuple[VirtualEcosystemGymEnv, list[np.ndarray]]:
+        env = VirtualEcosystemGymEnv(
+            project_root=PROJECT_ROOT, config=VirtualEcosystemEnvConfig(obs_history=history)
+        )
+        frames = [env.reset(seed=3)[0]]
+        frames += [env.step(np.array([0.0, 0.1, 0.0, 0.3 * i], dtype=np.float32))[0] for i in range(4)]
+        return env, frames
+
+    _, single = rollout(1)
+    env, stacked = rollout(3)
+    dim = GATE_DETECTOR_OBS_DIM
+    assert env.observation_space.shape == (3 * dim,)
+    assert gate_detector_obs_history(env.observation_space) == 3
+    np.testing.assert_array_equal(stacked[0], np.tile(single[0], 3))
+    np.testing.assert_array_equal(stacked[4], np.concatenate([single[4], single[3], single[2]]))
+    # A new episode must not see the previous flight.
+    np.testing.assert_array_equal(env.reset(seed=3)[0], stacked[0])
+
+
+def test_observation_history_is_rejected_for_other_inputs() -> None:
+    with pytest.raises(ValueError, match="obs_history"):
+        _env(obs_history=2)
