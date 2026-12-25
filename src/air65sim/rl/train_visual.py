@@ -585,7 +585,9 @@ def train_visual_ppo(
     try:
         if resume_path is not None:
             resume_kwargs: dict[str, Any] = {}
-            for key in ("n_steps", "batch_size", "n_epochs", "ent_coef", "clip_range", "learning_rate"):
+            for key in (
+                "n_steps", "batch_size", "n_epochs", "ent_coef", "clip_range", "learning_rate", "target_kl"
+            ):
                 if key in ppo_kwargs:
                     resume_kwargs[key] = ppo_kwargs[key]
             model = PPO.load(
