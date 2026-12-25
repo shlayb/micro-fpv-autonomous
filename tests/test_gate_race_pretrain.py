@@ -10,7 +10,11 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
 
 from air65sim.rl.pretrain import GateRaceTeacher, pretrain_gate_race
-from air65sim.rl.train_visual import CriticWarmupCallback, pin_observation_statistics
+from air65sim.rl.train_visual import (
+    CriticWarmupCallback,
+    pin_observation_statistics,
+    train_visual_ppo,
+)
 from air65sim.rl.visual_env import VirtualEcosystemEnvConfig, VirtualEcosystemGymEnv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -88,3 +92,23 @@ def test_critic_warmup_changes_only_the_critic() -> None:
 
     model.learn(128, callback=CriticWarmupCallback(64))  # the second update is past the warm-up
     assert not np.array_equal(snapshot()[0], actor)
+
+
+def test_resuming_uses_the_requested_seed(tmp_path: Path) -> None:
+    """SB3 restores the checkpoint's seed, which made every resumed seed the same run."""
+    common = {
+        "project_root": PROJECT_ROOT,
+        "output_dir": tmp_path,
+        "observation_mode": "telemetry_only",
+        "env_config": CONFIG,
+        "total_timesteps": 8,
+        "n_envs": 1,
+        "ppo_overrides": {"n_steps": 8, "batch_size": 8, "n_epochs": 1},
+        "enable_tensorboard": False,
+        "use_subproc": False,
+        "eval_freq": 0,
+        "verbose": 0,
+    }
+    first = train_visual_ppo(**common, seed=42)
+    resumed = train_visual_ppo(**common, seed=7, resume_checkpoint=first.checkpoint_path)
+    assert PPO.load(str(resumed.checkpoint_path), device="cpu").seed == 7

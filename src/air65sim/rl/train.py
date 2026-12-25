@@ -293,6 +293,7 @@ def train_ppo(
                 env=vec_env,
                 device="cpu",
                 tensorboard_log=str(tb_dir) if enable_tensorboard else None,
+                seed=active_seed,  # otherwise SB3 reuses the checkpoint's seed
                 **resume_kwargs,
             )
             model.verbose = int(verbose)
