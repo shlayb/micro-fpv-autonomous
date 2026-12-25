@@ -10,7 +10,7 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
 
 from air65sim.rl.pretrain import GateRaceTeacher, pretrain_gate_race
-from air65sim.rl.train_visual import pin_observation_statistics
+from air65sim.rl.train_visual import CriticWarmupCallback, pin_observation_statistics
 from air65sim.rl.visual_env import VirtualEcosystemEnvConfig, VirtualEcosystemGymEnv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -68,3 +68,23 @@ def test_resuming_keeps_the_pretrained_observation_normalization(tmp_path: Path)
     np.testing.assert_allclose(resumed.obs_rms.mean, mean, atol=1e-6)
     np.testing.assert_allclose(resumed.obs_rms.var, var, atol=1e-6)
     assert resumed.ret_rms.count > reward_count
+
+
+def test_critic_warmup_changes_only_the_critic() -> None:
+    model = PPO("MlpPolicy", "Pendulum-v1", n_steps=64, batch_size=32, seed=0, device="cpu")
+
+    def snapshot() -> tuple[np.ndarray, np.ndarray]:
+        policy = model.policy
+        return (
+            policy.action_net.weight.detach().numpy().copy(),
+            policy.value_net.weight.detach().numpy().copy(),
+        )
+
+    actor, critic = snapshot()
+    model.learn(128, callback=CriticWarmupCallback(128))
+    warm_actor, warm_critic = snapshot()
+    np.testing.assert_array_equal(warm_actor, actor)
+    assert not np.array_equal(warm_critic, critic)
+
+    model.learn(128, callback=CriticWarmupCallback(64))  # the second update is past the warm-up
+    assert not np.array_equal(snapshot()[0], actor)

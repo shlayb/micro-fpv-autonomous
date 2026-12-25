@@ -367,6 +367,38 @@ class VisualPPOTrainResult:
     seed: int
 
 
+class CriticWarmupCallback(BaseCallback):
+    """Train only the critic for the first `warmup_steps`, leaving a resumed policy untouched.
+
+    PPO follows the critic's advantages. Right after imitation the critic predicts worse than
+    a constant, so early updates push a good policy in arbitrary directions.
+    """
+
+    def __init__(self, warmup_steps: int) -> None:
+        super().__init__()
+        self._warmup_steps = int(warmup_steps)
+        self._start = 0
+
+    def _set_actor_trainable(self, trainable: bool) -> None:
+        policy = self.model.policy
+        for module in (policy.mlp_extractor.policy_net, policy.action_net):
+            module.requires_grad_(trainable)
+        policy.log_std.requires_grad_(trainable)
+
+    def _on_training_start(self) -> None:
+        self._start = self.num_timesteps
+        self._set_actor_trainable(False)
+
+    def _on_step(self) -> bool:
+        return True
+
+    def _on_rollout_end(self) -> None:  # runs just before each PPO update
+        self._set_actor_trainable(self.num_timesteps - self._start > self._warmup_steps)
+
+    def _on_training_end(self) -> None:
+        self._set_actor_trainable(True)
+
+
 def pin_observation_statistics(vec_env: VecNormalize) -> None:
     """Fix the observation mean/variance while reward normalization keeps adapting.
 
@@ -406,6 +438,7 @@ def train_visual_ppo(
     random_leg_start_prob: float = 0.5,
     learning_rate: float | None = None,
     freeze_obs_norm: bool = False,
+    critic_warmup_steps: int = 0,
     device: str = "auto",
     verbose: int = 1,
 ) -> VisualPPOTrainResult:
@@ -644,6 +677,8 @@ def train_visual_ppo(
 
         reward_cb = RewardComponentsCallback()
         callbacks: list[Any] = [reward_cb, LiveCheckpointCallback(ckpt_dir / "_live_latest")]
+        if critic_warmup_steps > 0:
+            callbacks.append(CriticWarmupCallback(critic_warmup_steps))
         active_eval_freq = (
             int(eval_freq)
             if eval_freq is not None
@@ -831,6 +866,12 @@ def main(argv: list[str] | None = None) -> int:
         help="When resuming the same task, keep the checkpoint's observation normalization fixed. "
         "Checkpoints from air65sim.rl.pretrain are already fixed.",
     )
+    parser.add_argument(
+        "--critic-warmup",
+        type=int,
+        default=0,
+        help="Timesteps that train only the critic before the policy may change (default 0).",
+    )
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument(
         "--no-subproc",
@@ -875,6 +916,7 @@ def main(argv: list[str] | None = None) -> int:
         random_leg_start_prob=args.random_leg_prob,
         learning_rate=args.learning_rate,
         freeze_obs_norm=args.freeze_obs_norm,
+        critic_warmup_steps=args.critic_warmup,
         device=args.device,
         verbose=args.verbose,
     )
