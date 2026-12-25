@@ -56,7 +56,7 @@ class TeacherConfig:
     attitude_gain: float = 7.0
     yaw_gain: float = 4.0
     max_yaw_rate_rad_s: float = 4.0
-    landing_descent_m_s: float = 0.5
+    landing_descent_m_s: float = 0.45
 
 
 class GateRaceTeacher:
@@ -81,10 +81,13 @@ class GateRaceTeacher:
         target = tracker.active_target_w()
         index = tracker.active_gate_index
         to_target = target - position
-        if index is None:  # landing leg: fly over the pad, then descend
-            velocity = np.array(to_target)
-            over_pad = math.hypot(to_target[0], to_target[1]) < 0.3
-            velocity[2] = -cfg.landing_descent_m_s if over_pad else 1.5 * (0.7 - position[2])
+        if index is None:
+            # Landing leg: glide down on the way to the pad. The student cannot see the pad, so
+            # a teacher that waits until it is overhead only teaches the student to hover.
+            velocity = 1.2 * to_target
+            horizontal = math.hypot(velocity[0], velocity[1])
+            velocity *= min(1.0, cfg.cruise_speed_m_s / max(horizontal, 1e-6))
+            velocity[2] = -cfg.landing_descent_m_s
         else:
             normal = np.array([*tracker.gates[index].resolved_pass_dir_xy, 0.0])
             along = float(to_target @ normal)
@@ -168,14 +171,21 @@ def _fit_policy(
     epochs: int,
     optimizer: torch.optim.Optimizer,
     rng: np.random.Generator,
+    lr_end: float | None = None,
 ) -> float:
-    """Minimize the squared stick error of the policy mean; return the last epoch's loss."""
+    """Minimize the squared stick error of the policy mean; return the last epoch's loss.
+
+    `lr_end` decays the learning rate geometrically to that value over the epochs.
+    """
     policy = model.policy
     x = torch.as_tensor(obs, device=model.device)
     y = torch.as_tensor(actions, device=model.device)
     batch = 256
     loss_value = 0.0
+    decay = 1.0 if lr_end is None else (lr_end / optimizer.param_groups[0]["lr"]) ** (1.0 / epochs)
     for _ in range(epochs):
+        for group in optimizer.param_groups:
+            group["lr"] *= decay
         order = torch.as_tensor(rng.permutation(len(x)))
         total = 0.0
         for start in range(0, len(x), batch):
@@ -228,6 +238,8 @@ def pretrain_gate_race(
     rounds: int = 10,
     steps_per_round: int = 4_000,
     epochs_per_round: int = 25,
+    obs_history: int = 1,
+    net_arch: list[int] | None = None,
     log_std: float = -2.3,  # stick noise 0.1; at 0.2 the student rarely clears a gate
     seed: int = 42,
     use_subproc: bool = True,
@@ -240,7 +252,7 @@ def pretrain_gate_race(
     rl_cfg = load_rl_config(root / "configs" / "rl" / "ppo_gate_detector_240p.yaml")
     hyper = dict(rl_cfg.ppo_hyperparameters)
     config = env_config or VirtualEcosystemEnvConfig(
-        policy_rate_hz=rl_cfg.rl_action_hz, random_leg_start_prob=0.3
+        policy_rate_hz=rl_cfg.rl_action_hz, random_leg_start_prob=0.3, obs_history=obs_history
     )
     if config.task != "gate_race" or config.observation_mode == "telemetry_plus_video":
         raise ValueError("Pretraining supports gate_race with a flat observation vector only.")
@@ -251,7 +263,7 @@ def pretrain_gate_race(
     try:
         venv = VecNormalize(base, norm_obs=True, norm_reward=True, clip_obs=10.0, gamma=gamma)
         venv.seed(seed)
-        arch = [int(h) for h in hyper.get("net_arch", [128, 128])]
+        arch = [int(h) for h in (net_arch or hyper.get("net_arch", [128, 128]))]
         model = PPO(
             "MlpPolicy",
             venv,
@@ -320,11 +332,13 @@ def pretrain_gate_race(
             obs_all = venv.normalize_obs(np.concatenate(all_obs)).astype(np.float32)
             loss = float("nan")
             if not last_round:
+                final_fit = round_idx == rounds - 2
                 loss = _fit_policy(
                     model,
                     obs_all,
                     np.concatenate(all_labels),
-                    epochs=epochs_per_round,
+                    epochs=2 * epochs_per_round if final_fit else epochs_per_round,
+                    lr_end=1e-4 if final_fit else None,
                     optimizer=optimizer,
                     rng=rng,
                 )
@@ -382,6 +396,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--n-envs", type=int, default=8)
     parser.add_argument("--rounds", type=int, default=10)
     parser.add_argument("--steps-per-round", type=int, default=4_000)
+    parser.add_argument("--epochs-per-round", type=int, default=25)
+    parser.add_argument(
+        "--obs-history", type=int, default=1, help="Recent observations the policy sees."
+    )
+    parser.add_argument(
+        "--net-arch", type=int, nargs="+", default=None, help="Hidden layers (default: RL config)."
+    )
+    parser.add_argument("--output-dir", type=Path, default=None)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
     pretrain_gate_race(
@@ -389,6 +411,10 @@ def main(argv: list[str] | None = None) -> int:
         n_envs=args.n_envs,
         rounds=args.rounds,
         steps_per_round=args.steps_per_round,
+        epochs_per_round=args.epochs_per_round,
+        obs_history=args.obs_history,
+        net_arch=args.net_arch,
+        output_dir=args.output_dir,
         seed=args.seed,
     )
     return 0
