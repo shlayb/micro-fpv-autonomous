@@ -47,3 +47,26 @@ def test_overspeed_is_penalized_only_above_the_soft_limit(speed, penalized) -> N
     env.reset(seed=0, options={"initial_state": start})
     _, _, _, _, info = env.step(COAST)
     assert (info["reward_components"]["overspeed_penalty"] < -1.0) is penalized
+
+
+def test_random_leg_starts_can_focus_on_fast_landing_approaches() -> None:
+    env = _env(
+        random_leg_start_prob=1.0, random_leg_landing_share=1.0, random_leg_max_speed_m_s=3.0
+    )
+    speeds = []
+    for seed in range(20):
+        env.reset(seed=seed)
+        assert env._gate_tracker.ready_to_land
+        speeds.append(np.linalg.norm(env.ecosystem.sim.state.velocity_w))
+    assert 1.5 < max(speeds) <= 3.0
+
+
+@pytest.mark.parametrize(("limit", "penalized"), [(1.0, False), (0.6, True)])
+def test_landing_descent_limit_is_configurable(limit, penalized) -> None:
+    env = _env(landing_descent_soft_limit_m_s=limit)
+    start = RigidBodyState.zeros(position_w=(0.0, 0.0, 1.0), velocity_w=(0.0, 0.0, -0.8))
+    env.reset(seed=0, options={"initial_state": start})
+    env._gate_tracker.gates_passed = len(env._gate_tracker.gates)  # on the landing leg
+    hover = np.array([0.0, 0.0, 0.0, env._hover_throttle_action], dtype=np.float32)
+    _, _, _, _, info = env.step(hover)
+    assert (info["reward_components"]["descent_control"] < 0.0) is penalized

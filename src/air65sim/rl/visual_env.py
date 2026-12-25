@@ -287,6 +287,8 @@ class VirtualEcosystemEnvConfig:
     landing_max_vxy_m_s: float = 1.80
     landing_min_upright_cos: float = 0.75
     landing_bonus: float = 150.0
+    landing_descent_soft_limit_m_s: float = 1.0  # sinking faster than this is penalized
+    landing_descent_weight: float = 0.80
     yaw_invariant_obs: bool = True  # Ignore absolute compass yaw in gate_race for 4-corner symmetry
     gates: tuple[GateObstacleSpec, ...] = DEFAULT_ARENA_GATES
     # Gate-race asymmetric reward tuning (never exposed in obs)
@@ -318,6 +320,8 @@ class VirtualEcosystemEnvConfig:
     # or on the landing leg), so every corner and the landing are practised from the start.
     # Training only: the evaluation env always flies the full course from the ground.
     random_leg_start_prob: float = 0.0
+    random_leg_max_speed_m_s: float = 1.5  # entry speed of those starts: uniform in [0, max]
+    random_leg_landing_share: float | None = None  # share on the landing leg (None: equal legs)
     # Asymmetric training reward (computed from simulator ground truth ONLY; never in obs)
     yaw_alignment_weight: float = 0.35
     reward: HoverRewardConfig = field(default_factory=HoverRewardConfig)
@@ -336,6 +340,12 @@ class VirtualEcosystemEnvConfig:
         if not (0.0 <= self.random_leg_start_prob <= 1.0):
             raise ValueError(
                 f"random_leg_start_prob must be in [0, 1], got {self.random_leg_start_prob!r}."
+            )
+        if self.random_leg_landing_share is not None and not (
+            0.0 <= self.random_leg_landing_share <= 1.0
+        ):
+            raise ValueError(
+                f"random_leg_landing_share must be in [0, 1], got {self.random_leg_landing_share!r}."
             )
         if self.frame_stack < 1:
             raise ValueError(f"frame_stack must be >= 1, got {self.frame_stack!r}.")
@@ -506,7 +516,7 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
         self._episode_jerk_sum: float = 0.0
 
     def _build_leg_start_state(self, leg: int) -> RigidBodyState:
-        """Slow flight just past gate `leg - 1`, facing the target of leg `leg`."""
+        """Flight just past gate `leg - 1`, facing the target of leg `leg`."""
         rng = self.np_random
         prev_gate = self._gate_tracker.gates[leg - 1]
         nx, ny = prev_gate.resolved_pass_dir_xy
@@ -525,7 +535,7 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
         yaw_target = math.atan2(target[1] - pos[1], target[0] - pos[0])
         turn = math.remainder(yaw_target - yaw_pass, 2.0 * math.pi)
         yaw = yaw_pass + float(rng.uniform(0.0, 1.0)) * turn
-        speed = float(rng.uniform(0.0, 1.5))
+        speed = float(rng.uniform(0.0, self.config.random_leg_max_speed_m_s))
         return RigidBodyState.zeros(
             position_w=pos,
             velocity_w=(speed * nx, speed * ny, 0.0),
@@ -738,7 +748,13 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
             # Leg n = fly to gate n after passing n gates; the last leg is the landing.
             n_gates = len(self._gate_tracker.gates)
             last_leg = n_gates if cfg.target_laps == 1 else n_gates - 1
-            self._start_leg = int(self.np_random.integers(1, last_leg + 1))
+            share = cfg.random_leg_landing_share
+            if share is None or last_leg < n_gates:
+                self._start_leg = int(self.np_random.integers(1, last_leg + 1))
+            elif self.np_random.random() < share:
+                self._start_leg = n_gates
+            else:
+                self._start_leg = int(self.np_random.integers(1, n_gates))
             self._gate_tracker.gates_passed = self._start_leg
             init_state = self._build_leg_start_state(self._start_leg)
 
@@ -856,8 +872,8 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
             # Encourage gentle braking & controlled descent toward the launch pad
             v = gt_state.velocity_w
             v_xy = math.hypot(float(v[0]), float(v[1]))
-            excess_vz = max(0.0, -float(v[2]) - 1.0)
-            descent_ctrl = -0.80 * (excess_vz ** 2) - (
+            excess_vz = max(0.0, -float(v[2]) - cfg.landing_descent_soft_limit_m_s)
+            descent_ctrl = -cfg.landing_descent_weight * (excess_vz ** 2) - (
                 0.25 * (v_xy ** 2) if float(gt_state.position_w[2]) < 0.40 else 0.0
             )
             time_penalty = -0.25

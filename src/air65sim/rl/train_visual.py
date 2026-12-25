@@ -439,6 +439,7 @@ def train_visual_ppo(
     learning_rate: float | None = None,
     freeze_obs_norm: bool = False,
     critic_warmup_steps: int = 0,
+    log_std: float | None = None,
     device: str = "auto",
     verbose: int = 1,
 ) -> VisualPPOTrainResult:
@@ -647,6 +648,9 @@ def train_visual_ppo(
             if reset_log_std and hasattr(model.policy, "log_std"):
                 with torch.no_grad():
                     model.policy.log_std.fill_(float(log_std_init))
+            if log_std is not None:
+                with torch.no_grad():
+                    model.policy.log_std.fill_(float(log_std))
             logger.info("Resumed Jalur-2 PPO weights from %s (reset_log_std=%s)", resume_path, reset_log_std)
         else:
             policy_type = "MultiInputPolicy" if is_raw_pixel_cnn else "MlpPolicy"
@@ -847,6 +851,13 @@ def main(argv: list[str] | None = None) -> int:
         help="When resuming from a hover checkpoint into gate_race, reset policy action log_std for exploration.",
     )
     parser.add_argument(
+        "--log-std",
+        type=float,
+        default=None,
+        help="When resuming, set the exploration noise to this log std (-2.5 = stick noise 0.08). "
+        "Useful once a long run has reduced it too far to keep learning.",
+    )
+    parser.add_argument(
         "--random-leg-prob",
         type=float,
         default=0.5,
@@ -918,6 +929,7 @@ def main(argv: list[str] | None = None) -> int:
         learning_rate=args.learning_rate,
         freeze_obs_norm=args.freeze_obs_norm,
         critic_warmup_steps=args.critic_warmup,
+        log_std=args.log_std,
         device=args.device,
         verbose=args.verbose,
     )
