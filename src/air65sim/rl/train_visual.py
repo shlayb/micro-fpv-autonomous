@@ -870,7 +870,8 @@ def main(argv: list[str] | None = None) -> int:
         "--critic-warmup",
         type=int,
         default=0,
-        help="Timesteps that train only the critic before the policy may change (default 0).",
+        help="Timesteps that train only the critic before the policy may change (default 0). "
+        "Use 25000 right after air65sim.rl.pretrain; not needed for a PPO-trained checkpoint.",
     )
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument(

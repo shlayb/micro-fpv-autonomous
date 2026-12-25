@@ -15,6 +15,8 @@ exploration problem:
 The result is an ordinary checkpoint for `train_visual --resume`:
 
     python -m air65sim.rl.pretrain
+    python -m air65sim.rl.train_visual --task gate_race --learning-rate 1e-4 \\
+        --critic-warmup 25000 --resume experiments/checkpoints/<checkpoint>.zip
 """
 
 from __future__ import annotations
