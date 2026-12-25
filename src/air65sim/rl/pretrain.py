@@ -35,6 +35,7 @@ from torch import nn
 
 from air65sim.physics.quaternion import quat_to_euler_xyz, quat_to_rotation_matrix
 from air65sim.rl.train import format_utc7_timestamp
+from air65sim.rl.train_visual import pin_observation_statistics
 from air65sim.rl.visual_env import VirtualEcosystemEnvConfig, VirtualEcosystemGymEnv
 from air65sim.utils.config import load_rl_config
 from air65sim.utils.logging import configure_logging
@@ -359,6 +360,7 @@ def pretrain_gate_race(
         (out / "checkpoints").mkdir(parents=True, exist_ok=True)
         (out / "configs").mkdir(parents=True, exist_ok=True)
         checkpoint = out / "checkpoints" / f"{run_id}.zip"
+        pin_observation_statistics(venv)  # PPO must keep the inputs the policy was fitted on
         model.save(str(checkpoint))
         venv.save(str(checkpoint.with_name(f"{run_id}_vecnormalize.pkl")))
         write_config_snapshot(

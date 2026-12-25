@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import gymnasium as gym
+import numpy as np
 from stable_baselines3 import PPO
+from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
 
 from air65sim.rl.pretrain import GateRaceTeacher, pretrain_gate_race
+from air65sim.rl.train_visual import pin_observation_statistics
 from air65sim.rl.visual_env import VirtualEcosystemEnvConfig, VirtualEcosystemGymEnv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -44,3 +48,23 @@ def test_pretraining_writes_a_resumable_checkpoint(tmp_path: Path) -> None:
 
 
 CONFIG_SPACE = VirtualEcosystemGymEnv(project_root=PROJECT_ROOT, config=CONFIG).observation_space
+
+
+def test_resuming_keeps_the_pretrained_observation_normalization(tmp_path: Path) -> None:
+    """Drifting statistics change the policy's inputs and undo the pretraining."""
+    env = VecNormalize(DummyVecEnv([lambda: gym.make("Pendulum-v1")]))
+    env.reset()
+    env.step(np.zeros((1, 1)))
+    pin_observation_statistics(env)
+    env.save(str(tmp_path / "vn.pkl"))
+
+    resumed = VecNormalize.load(str(tmp_path / "vn.pkl"), env.venv)
+    resumed.training = True
+    mean, var = resumed.obs_rms.mean.copy(), resumed.obs_rms.var.copy()
+    reward_count = resumed.ret_rms.count
+    resumed.reset()
+    for _ in range(300):
+        resumed.step(np.ones((1, 1)))
+    np.testing.assert_allclose(resumed.obs_rms.mean, mean, atol=1e-6)
+    np.testing.assert_allclose(resumed.obs_rms.var, var, atol=1e-6)
+    assert resumed.ret_rms.count > reward_count

@@ -367,6 +367,16 @@ class VisualPPOTrainResult:
     seed: int
 
 
+def pin_observation_statistics(vec_env: VecNormalize) -> None:
+    """Fix the observation mean/variance while reward normalization keeps adapting.
+
+    A policy only works with the statistics it was trained on: if they drift, its inputs
+    change although its weights do not. A huge sample count makes new data negligible, and
+    unlike a flag it is stored in the ordinary `_vecnormalize.pkl` for later resumes.
+    """
+    vec_env.obs_rms.count = 1.0e12
+
+
 def train_visual_ppo(
     *,
     project_root: str | Path,
@@ -395,6 +405,7 @@ def train_visual_ppo(
     reset_log_std: bool = False,
     random_leg_start_prob: float = 0.5,
     learning_rate: float | None = None,
+    freeze_obs_norm: bool = False,
     device: str = "auto",
     verbose: int = 1,
 ) -> VisualPPOTrainResult:
@@ -559,6 +570,8 @@ def train_visual_ppo(
         vec_env: Any = VecNormalize.load(str(resume_vn_path), base_vec_env)
         vec_env.training = True
         vec_env.norm_reward = True
+        if freeze_obs_norm:
+            pin_observation_statistics(vec_env)
     else:
         vec_env = VecNormalize(
             base_vec_env,
@@ -812,6 +825,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Initial learning rate, decayed linearly (default: from the RL config). "
         "Use about 1e-4 when resuming from a good policy.",
     )
+    parser.add_argument(
+        "--freeze-obs-norm",
+        action="store_true",
+        help="When resuming the same task, keep the checkpoint's observation normalization fixed. "
+        "Checkpoints from air65sim.rl.pretrain are already fixed.",
+    )
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument(
         "--no-subproc",
@@ -855,6 +874,7 @@ def main(argv: list[str] | None = None) -> int:
         reset_log_std=args.reset_std,
         random_leg_start_prob=args.random_leg_prob,
         learning_rate=args.learning_rate,
+        freeze_obs_norm=args.freeze_obs_norm,
         device=args.device,
         verbose=args.verbose,
     )
