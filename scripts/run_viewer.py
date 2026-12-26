@@ -141,10 +141,11 @@ class _RLPolicyDriver:
         from air65sim.rl.observation import Stage1HoverObservationBuilder
         from air65sim.rl.observation_adapter import ObservationAdapterConfig, RLObservationAdapter
         from air65sim.rl.visual_env import (
-            DETECTION_FEATURE_NAMES,
             TELEMETRY_FEATURE_NAMES,
             encode_gate_detection_vector,
             encode_mavlink_telemetry_vector,
+            gate_detector_obs_history,
+            stack_obs_history,
         )
 
         self.checkpoint_path = checkpoint_path
@@ -156,9 +157,11 @@ class _RLPolicyDriver:
         self._GateDetection = GateDetection
         self._FCTelemetrySnapshot = FCTelemetrySnapshot
 
-        det_telem_dim = len(DETECTION_FEATURE_NAMES) + len(TELEMETRY_FEATURE_NAMES)
         telem_dim = len(TELEMETRY_FEATURE_NAMES)
         obs_space = self.model.observation_space
+        det_history = gate_detector_obs_history(obs_space)
+        self._stack_history = stack_obs_history
+        self._obs_history: Any = deque(maxlen=det_history or 1)
         if isinstance(obs_space, spaces.Dict) and "image" in obs_space.spaces:
             self.policy_kind = "visual_ecosystem"
             img_shape = obs_space.spaces["image"].shape
@@ -170,7 +173,7 @@ class _RLPolicyDriver:
             self.target_yaw_rad: float | None = math.pi / 2.0
             self.policy_dt_s = 0.05
             self.hud_label = "VISUAL-RL"
-        elif isinstance(obs_space, spaces.Box) and obs_space.shape == (det_telem_dim,):
+        elif det_history is not None:
             self.policy_kind = "gate_detector_240p"
             self.frame_stack = 1
             self.img_h = 240
@@ -200,6 +203,7 @@ class _RLPolicyDriver:
 
         self.gate_detector: Any = None
         self._prev_detection: Any = None
+        self._earlier_detection: Any = None
         self.last_annotated_rgb: NDArray[np.uint8] | None = None
         if self.policy_kind == "gate_detector_240p":
             if yolo_weights_path is not None:
@@ -386,9 +390,14 @@ class _RLPolicyDriver:
         if new_val != self.land_mode:
             self.land_mode = new_val
             if self._last_eco_obs is not None:
-                self._last_obs = self._pack_ecosystem_obs(self._last_eco_obs, reset=False)
+                self._last_obs = self._pack_ecosystem_obs(
+                    self._last_eco_obs, reset=False, repack=True
+                )
 
-    def _pack_ecosystem_obs(self, eco_obs: dict[str, Any], *, reset: bool) -> Any:
+    def _pack_ecosystem_obs(
+        self, eco_obs: dict[str, Any], *, reset: bool, repack: bool = False
+    ) -> Any:
+        """Build the policy input; `repack` rebuilds the current tick instead of adding one."""
         self._last_eco_obs = eco_obs
         telem = self._encode_telem(
             eco_obs,
@@ -409,11 +418,16 @@ class _RLPolicyDriver:
         if self.policy_kind == "gate_detector_240p" and self.gate_detector is not None:
             video_ok = float(eco_obs["video_valid"][0]) > 0.5
             det = self.gate_detector.detect(hwc) if video_ok else self._GateDetection.empty()
-            prev_det = None if reset else self._prev_detection
+            if not repack:
+                self._earlier_detection = None if reset else self._prev_detection
+            prev_det = self._earlier_detection
             det_vec = self._encode_det(det, prev_det=prev_det)
             self._prev_detection = det
             self.last_annotated_rgb = self._draw_overlay(hwc, det)
             obs_vec = np.concatenate([det_vec, telem]).astype(np.float32)
+            if repack and len(self._obs_history) > 0:
+                self._obs_history.popleft()
+            obs_vec = self._stack_history(self._obs_history, obs_vec, reset=reset)
             if self.obs_rms is not None:
                 obs_vec = np.clip(
                     (obs_vec - self.obs_rms.mean) / np.sqrt(self.obs_rms.var + 1e-8),

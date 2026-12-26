@@ -19,7 +19,7 @@ from __future__ import annotations
 import argparse
 import math
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +44,7 @@ from air65sim.rl.visual_env import (
     EcosystemTaskMode,
     VirtualEcosystemEnvConfig,
     VirtualEcosystemGymEnv,
+    gate_detector_obs_history,
 )
 from air65sim.utils.config import (
     load_controller_config,
@@ -367,6 +368,48 @@ class VisualPPOTrainResult:
     seed: int
 
 
+class CriticWarmupCallback(BaseCallback):
+    """Train only the critic for the first `warmup_steps`, leaving a resumed policy untouched.
+
+    PPO follows the critic's advantages. Right after imitation the critic predicts worse than
+    a constant, so early updates push a good policy in arbitrary directions.
+    """
+
+    def __init__(self, warmup_steps: int) -> None:
+        super().__init__()
+        self._warmup_steps = int(warmup_steps)
+        self._start = 0
+
+    def _set_actor_trainable(self, trainable: bool) -> None:
+        policy = self.model.policy
+        for module in (policy.mlp_extractor.policy_net, policy.action_net):
+            module.requires_grad_(trainable)
+        policy.log_std.requires_grad_(trainable)
+
+    def _on_training_start(self) -> None:
+        self._start = self.num_timesteps
+        self._set_actor_trainable(False)
+
+    def _on_step(self) -> bool:
+        return True
+
+    def _on_rollout_end(self) -> None:  # runs just before each PPO update
+        self._set_actor_trainable(self.num_timesteps - self._start > self._warmup_steps)
+
+    def _on_training_end(self) -> None:
+        self._set_actor_trainable(True)
+
+
+def pin_observation_statistics(vec_env: VecNormalize) -> None:
+    """Fix the observation mean/variance while reward normalization keeps adapting.
+
+    A policy only works with the statistics it was trained on: if they drift, its inputs
+    change although its weights do not. A huge sample count makes new data negligible, and
+    unlike a flag it is stored in the ordinary `_vecnormalize.pkl` for later resumes.
+    """
+    vec_env.obs_rms.count = 1.0e12
+
+
 def train_visual_ppo(
     *,
     project_root: str | Path,
@@ -393,6 +436,12 @@ def train_visual_ppo(
     eval_freq: int | None = None,
     resume_checkpoint: str | Path | None = None,
     reset_log_std: bool = False,
+    random_leg_start_prob: float = 0.5,
+    obs_history: int | None = None,
+    learning_rate: float | None = None,
+    freeze_obs_norm: bool = False,
+    critic_warmup_steps: int = 0,
+    log_std: float | None = None,
     device: str = "auto",
     verbose: int = 1,
 ) -> VisualPPOTrainResult:
@@ -419,9 +468,19 @@ def train_visual_ppo(
     active_seed = rl_cfg.seed if seed is None else int(seed)
     seed_everything(active_seed)
 
+    resume_path = Path(resume_checkpoint) if resume_checkpoint is not None else None
+    if resume_path is not None and not resume_path.is_file():
+        raise FileNotFoundError(f"Resume checkpoint not found: {resume_path}")
+    if obs_history is None:  # follow the checkpoint, else a single vector
+        obs_history = 1
+        if resume_path is not None and observation_mode == "gate_detector_240p":
+            saved_space = PPO.load(str(resume_path), device="cpu").observation_space
+            obs_history = gate_detector_obs_history(saved_space) or 1
+
     active_env_cfg = env_config or VirtualEcosystemEnvConfig(
         vehicle_name=veh_cfg.vehicle.id,
         observation_mode=observation_mode,
+        obs_history=int(obs_history),
         task=task,
         target_laps=int(target_laps),
         yolo_weights_path=str(yolo_weights_path) if yolo_weights_path is not None else None,
@@ -438,6 +497,7 @@ def train_visual_ppo(
         mavlink_latency_ms=latency_ms,
         video_latency_ms=latency_ms,
         rc_latency_ms=0.5 * latency_ms,
+        random_leg_start_prob=float(random_leg_start_prob) if task == "gate_race" else 0.0,
         domain_randomization=domain_randomization or DomainRandomizationConfig(enabled=False),
     )
     # Only raw-pixel end-to-end mode uses MultiInputPolicy + Dict image space
@@ -489,6 +549,9 @@ def train_visual_ppo(
     if ppo_overrides:
         ppo_kwargs.update(ppo_overrides)
 
+    if learning_rate is not None:
+        ppo_kwargs["learning_rate"] = float(learning_rate)
+
     lr_end = ppo_kwargs.pop("lr_end", None)
     log_std_init = ppo_kwargs.pop("log_std_init", -1.2)
     net_arch = ppo_kwargs.pop("net_arch", [128, 128])
@@ -539,9 +602,6 @@ def train_visual_ppo(
     base_vec_env = SubprocVecEnv(env_fns) if spawn_subproc else DummyVecEnv(env_fns)
     gamma_val = float(ppo_kwargs.get("gamma", 0.99))
 
-    resume_path = Path(resume_checkpoint) if resume_checkpoint is not None else None
-    if resume_path is not None and not resume_path.is_file():
-        raise FileNotFoundError(f"Resume checkpoint not found: {resume_path}")
     resume_vn_path = (
         resume_path.with_name(f"{resume_path.stem}_vecnormalize.pkl")
         if resume_path is not None
@@ -553,6 +613,8 @@ def train_visual_ppo(
         vec_env: Any = VecNormalize.load(str(resume_vn_path), base_vec_env)
         vec_env.training = True
         vec_env.norm_reward = True
+        if freeze_obs_norm:
+            pin_observation_statistics(vec_env)
     else:
         vec_env = VecNormalize(
             base_vec_env,
@@ -579,7 +641,9 @@ def train_visual_ppo(
     try:
         if resume_path is not None:
             resume_kwargs: dict[str, Any] = {}
-            for key in ("n_steps", "batch_size", "n_epochs", "ent_coef", "clip_range", "learning_rate"):
+            for key in (
+                "n_steps", "batch_size", "n_epochs", "ent_coef", "clip_range", "learning_rate", "target_kl"
+            ):
                 if key in ppo_kwargs:
                     resume_kwargs[key] = ppo_kwargs[key]
             model = PPO.load(
@@ -587,12 +651,16 @@ def train_visual_ppo(
                 env=vec_env,
                 device=resolved_device,
                 tensorboard_log=str(tb_dir) if enable_tensorboard else None,
+                seed=active_seed,  # otherwise SB3 reuses the checkpoint's seed
                 **resume_kwargs,
             )
             model.verbose = int(verbose)
             if reset_log_std and hasattr(model.policy, "log_std"):
                 with torch.no_grad():
                     model.policy.log_std.fill_(float(log_std_init))
+            if log_std is not None:
+                with torch.no_grad():
+                    model.policy.log_std.fill_(float(log_std))
             logger.info("Resumed Jalur-2 PPO weights from %s (reset_log_std=%s)", resume_path, reset_log_std)
         else:
             policy_type = "MultiInputPolicy" if is_raw_pixel_cnn else "MlpPolicy"
@@ -623,6 +691,8 @@ def train_visual_ppo(
 
         reward_cb = RewardComponentsCallback()
         callbacks: list[Any] = [reward_cb, LiveCheckpointCallback(ckpt_dir / "_live_latest")]
+        if critic_warmup_steps > 0:
+            callbacks.append(CriticWarmupCallback(critic_warmup_steps))
         active_eval_freq = (
             int(eval_freq)
             if eval_freq is not None
@@ -632,10 +702,11 @@ def train_visual_ppo(
         if active_eval_freq > 0:
             best_cb = BestVisualPolicyEvalCallback(
                 project_root=root,
-                env_config=active_env_cfg,
+                # Evaluation always flies the whole course from the ground
+                env_config=replace(active_env_cfg, random_leg_start_prob=0.0),
                 best_checkpoint_stem=best_stem,
                 eval_freq_timesteps=active_eval_freq,
-                n_eval_episodes=4,
+                n_eval_episodes=10,  # with 4, a lucky flight often picked the "best" policy
                 base_seed=2000,
                 verbose=int(verbose),
             )
@@ -789,6 +860,47 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="When resuming from a hover checkpoint into gate_race, reset policy action log_std for exploration.",
     )
+    parser.add_argument(
+        "--log-std",
+        type=float,
+        default=None,
+        help="When resuming, set the exploration noise to this log std (-2.5 = stick noise 0.08). "
+        "Useful once a long run has reduced it too far to keep learning.",
+    )
+    parser.add_argument(
+        "--random-leg-prob",
+        type=float,
+        default=0.5,
+        help="Fraction of gate_race training episodes that start in flight at a random later leg "
+        "(default 0.5; 0 = always take off from the ground). Evaluation is unaffected.",
+    )
+    parser.add_argument(
+        "--learning-rate",
+        type=float,
+        default=None,
+        help="Initial learning rate, decayed linearly (default: from the RL config). "
+        "Use about 1e-4 when resuming from a good policy.",
+    )
+    parser.add_argument(
+        "--freeze-obs-norm",
+        action="store_true",
+        help="When resuming the same task, keep the checkpoint's observation normalization fixed. "
+        "Checkpoints from air65sim.rl.pretrain are already fixed.",
+    )
+    parser.add_argument(
+        "--critic-warmup",
+        type=int,
+        default=0,
+        help="Timesteps that train only the critic before the policy may change (default 0). "
+        "Use 25000 right after air65sim.rl.pretrain; not needed for a PPO-trained checkpoint.",
+    )
+    parser.add_argument(
+        "--obs-history",
+        type=int,
+        default=None,
+        help="Gate-detector input: number of recent 34-D vectors the policy sees "
+        "(default: same as the --resume checkpoint, else 1).",
+    )
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument(
         "--no-subproc",
@@ -830,6 +942,12 @@ def main(argv: list[str] | None = None) -> int:
         eval_freq=args.eval_freq,
         resume_checkpoint=args.resume,
         reset_log_std=args.reset_std,
+        random_leg_start_prob=args.random_leg_prob,
+        obs_history=args.obs_history,
+        learning_rate=args.learning_rate,
+        freeze_obs_norm=args.freeze_obs_norm,
+        critic_warmup_steps=args.critic_warmup,
+        log_std=args.log_std,
         device=args.device,
         verbose=args.verbose,
     )

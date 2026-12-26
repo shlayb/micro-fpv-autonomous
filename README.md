@@ -33,6 +33,33 @@ This checks the physics core against closed-form solutions and all 27 vendor ben
 
 Air temperature, pressure, humidity, wind, and gusts are set under `environment` in `configs/simulation.yaml`. Wind needs the high-fidelity aerodynamics model.
 
+## Training the gate race
+
+The policy sees only the 240p gate detector and MAVLink telemetry. First it imitates a scripted
+autopilot; PPO can then fine-tune the result:
+
+```bash
+python -m air65sim.rl.pretrain --n-envs 8
+```
+
+```bash
+python -m air65sim.rl.train_visual --task gate_race --timesteps 100000 --learning-rate 5e-5 --critic-warmup 25000 --log-std -3.0 --resume experiments/checkpoints/<checkpoint>.zip
+```
+
+```bash
+python scripts/run_viewer.py --policy experiments/checkpoints/<checkpoint>.zip
+```
+
+Results from scratch over 240 evaluation laps per seed, without domain randomization, link
+latency or analog video noise:
+
+| Model | Seed 42 landed | Seed 7 landed |
+|---|---|---|
+| Pretrained | 92.9% | 96.7% |
+| After PPO fine-tuning | 96.3% | 96.3% |
+
+Keep each checkpoint next to its `_vecnormalize.pkl` file.
+
 ## Quickstart (Phase 0)
 
 Run the Phase 0 verification suite:

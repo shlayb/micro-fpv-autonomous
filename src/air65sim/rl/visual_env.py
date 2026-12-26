@@ -174,6 +174,29 @@ _TELEM_HIGH = np.array(
 )
 
 
+GATE_DETECTOR_OBS_DIM = len(DETECTION_FEATURE_NAMES) + len(TELEMETRY_FEATURE_NAMES)
+
+
+def gate_detector_obs_history(observation_space: Any) -> int | None:
+    """Number of stacked 34-D vectors in a gate-detector policy's input (None: other policy)."""
+    if not isinstance(observation_space, spaces.Box) or len(observation_space.shape) != 1:
+        return None
+    count, rest = divmod(observation_space.shape[0], GATE_DETECTOR_OBS_DIM)
+    return count if count >= 1 and rest == 0 else None
+
+
+def stack_obs_history(
+    buffer: deque[NDArray[np.float32]], vec: NDArray[np.float32], *, reset: bool
+) -> NDArray[np.float32]:
+    """Push `vec` into a `deque(maxlen=N)` and return the N vectors, newest first."""
+    if reset:
+        buffer.clear()
+    buffer.appendleft(vec)
+    while len(buffer) < (buffer.maxlen or 1):
+        buffer.append(vec)
+    return np.concatenate(list(buffer))
+
+
 def encode_mavlink_telemetry_vector(
     eco_obs: dict[str, NDArray[Any]],
     *,
@@ -244,6 +267,9 @@ class VirtualEcosystemEnvConfig:
     hfov_deg: float = 125.0
     camera_tilt_deg: float = 15.0
     frame_stack: int = 3
+    # gate_detector_240p only: observation = the last N 34-D vectors, newest first. One vector
+    # holds no speed or height; a short history lets the policy infer them, as a pilot does.
+    obs_history: int = 1
     # Optional realistic analog FPV image effects & link latency
     analog_effects_enabled: bool = False
     analog_noise_level: float = 0.0
@@ -287,6 +313,8 @@ class VirtualEcosystemEnvConfig:
     landing_max_vxy_m_s: float = 1.80
     landing_min_upright_cos: float = 0.75
     landing_bonus: float = 150.0
+    landing_descent_soft_limit_m_s: float = 1.0  # sinking faster than this is penalized
+    landing_descent_weight: float = 0.80
     yaw_invariant_obs: bool = True  # Ignore absolute compass yaw in gate_race for 4-corner symmetry
     gates: tuple[GateObstacleSpec, ...] = DEFAULT_ARENA_GATES
     # Gate-race asymmetric reward tuning (never exposed in obs)
@@ -310,6 +338,16 @@ class VirtualEcosystemEnvConfig:
     yaw_rate_excess_weight: float = 0.08
     tilt_comfort_cos: float = 0.82          # ~35 deg smooth banking comfort limit
     tilt_excess_weight: float = 1.50
+    # Gates are ~1.4 m apart around 90 deg corners. Without a speed rule the policy blasts
+    # through Gate 1 at 5+ m/s to collect progress early and cannot make the next corner.
+    race_speed_soft_limit_m_s: float = 2.0
+    race_overspeed_weight: float = 0.50
+    # Fraction of gate_race episodes that start in flight at a random later leg (between gates,
+    # or on the landing leg), so every corner and the landing are practised from the start.
+    # Training only: the evaluation env always flies the full course from the ground.
+    random_leg_start_prob: float = 0.0
+    random_leg_max_speed_m_s: float = 1.5  # entry speed of those starts: uniform in [0, max]
+    random_leg_landing_share: float | None = None  # share on the landing leg (None: equal legs)
     # Asymmetric training reward (computed from simulator ground truth ONLY; never in obs)
     yaw_alignment_weight: float = 0.35
     reward: HoverRewardConfig = field(default_factory=HoverRewardConfig)
@@ -325,6 +363,20 @@ class VirtualEcosystemEnvConfig:
             )
         if self.task not in ("gate_race", "hover"):
             raise ValueError(f"Unsupported task={self.task!r}; expected 'gate_race' or 'hover'.")
+        if not (0.0 <= self.random_leg_start_prob <= 1.0):
+            raise ValueError(
+                f"random_leg_start_prob must be in [0, 1], got {self.random_leg_start_prob!r}."
+            )
+        if self.random_leg_landing_share is not None and not (
+            0.0 <= self.random_leg_landing_share <= 1.0
+        ):
+            raise ValueError(
+                f"random_leg_landing_share must be in [0, 1], got {self.random_leg_landing_share!r}."
+            )
+        if self.obs_history < 1:
+            raise ValueError(f"obs_history must be >= 1, got {self.obs_history!r}.")
+        if self.obs_history > 1 and self.observation_mode != "gate_detector_240p":
+            raise ValueError("obs_history > 1 is only supported with gate_detector_240p.")
         if self.frame_stack < 1:
             raise ValueError(f"frame_stack must be >= 1, got {self.frame_stack!r}.")
         if self.image_width < 36 or self.image_height < 36:
@@ -434,9 +486,9 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
         if use_gate_detector:
             # Opsi B: 18-D 240p Gate Detection features + 16-D MAVLink 20 Hz telemetry = 34-D float32
             self.observation_space: spaces.Space[Any] = spaces.Box(
-                low=np.concatenate([_DET_LOW, _TELEM_LOW]),
-                high=np.concatenate([_DET_HIGH, _TELEM_HIGH]),
-                shape=(len(DETECTION_FEATURE_NAMES) + len(TELEMETRY_FEATURE_NAMES),),
+                low=np.tile(np.concatenate([_DET_LOW, _TELEM_LOW]), cfg.obs_history),
+                high=np.tile(np.concatenate([_DET_HIGH, _TELEM_HIGH]), cfg.obs_history),
+                shape=(GATE_DETECTOR_OBS_DIM * cfg.obs_history,),
                 dtype=np.float32,
             )
         elif use_video:
@@ -465,6 +517,7 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
             [0.0, 0.0, 0.0, self._hover_throttle_action], dtype=np.float64
         )
         self._frame_buffer: deque[NDArray[np.uint8]] = deque(maxlen=cfg.frame_stack)
+        self._obs_history: deque[NDArray[np.float32]] = deque(maxlen=cfg.obs_history)
         self._last_rgb: NDArray[np.uint8] | None = None
         self._gate_collider: GateCollisionChecker | None = (
             GateCollisionChecker(cfg.gates) if cfg.enable_gate_collision else None
@@ -489,8 +542,36 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
         self._step_count: int = 0
         self._has_lifted_off: bool = not cfg.takeoff_from_ground
         self._episode_idx: int = 0
+        self._start_leg: int = 0  # gates skipped by a random-leg start
         self._episode_pos_err_sum: float = 0.0
         self._episode_jerk_sum: float = 0.0
+
+    def _build_leg_start_state(self, leg: int) -> RigidBodyState:
+        """Flight just past gate `leg - 1`, facing the target of leg `leg`."""
+        rng = self.np_random
+        prev_gate = self._gate_tracker.gates[leg - 1]
+        nx, ny = prev_gate.resolved_pass_dir_xy
+        ahead = float(rng.uniform(0.12, 0.35))
+        side = float(rng.uniform(-0.15, 0.15))
+        cx, cy, cz = prev_gate.opening_center_w
+        pos = np.array(
+            [cx + ahead * nx - side * ny, cy + ahead * ny + side * nx, cz + rng.uniform(-0.12, 0.12)],
+            dtype=np.float64,
+        )
+        if leg < len(self._gate_tracker.gates):
+            target = self._gate_tracker.gates[leg].opening_center_w
+        else:
+            target = self.config.landing_pad_w
+        yaw_pass = math.atan2(ny, nx)
+        yaw_target = math.atan2(target[1] - pos[1], target[0] - pos[0])
+        turn = math.remainder(yaw_target - yaw_pass, 2.0 * math.pi)
+        yaw = yaw_pass + float(rng.uniform(0.0, 1.0)) * turn
+        speed = float(rng.uniform(0.0, self.config.random_leg_max_speed_m_s))
+        return RigidBodyState.zeros(
+            position_w=pos,
+            velocity_w=(speed * nx, speed * ny, 0.0),
+            quaternion_wb=quat_from_euler_xyz(0.0, 0.0, yaw),
+        )
 
     def _build_initial_state(self, options: dict[str, Any] | None) -> RigidBodyState:
         if options is not None and "initial_state" in options:
@@ -565,7 +646,8 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
             det_vec = encode_gate_detection_vector(det, prev_det=prev_det)
             self._prev_detection = det
             self._last_detection = det
-            return np.concatenate([det_vec, telem]).astype(np.float32)
+            vec = np.concatenate([det_vec, telem]).astype(np.float32)
+            return stack_obs_history(self._obs_history, vec, reset=reset)
 
         chw = np.transpose(hwc, (2, 0, 1)).copy()
         if reset:
@@ -664,6 +746,7 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
     ) -> tuple[Any, dict[str, Any]]:
         super().reset(seed=seed)
         sim_seed = int(self.np_random.integers(0, 2**31 - 1)) if seed is None else int(seed)
+        self._start_leg = 0
         init_state = self._build_initial_state(options)
 
         self._episode_idx += 1
@@ -685,6 +768,27 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
                 target_laps=self.config.target_laps,
                 landing_pad_w=self.config.landing_pad_w,
             )
+
+        self._gate_tracker.reset()
+        cfg = self.config
+        if (
+            cfg.task == "gate_race"
+            and cfg.random_leg_start_prob > 0.0
+            and not (options and "initial_state" in options)
+            and self.np_random.random() < cfg.random_leg_start_prob
+        ):
+            # Leg n = fly to gate n after passing n gates; the last leg is the landing.
+            n_gates = len(self._gate_tracker.gates)
+            last_leg = n_gates if cfg.target_laps == 1 else n_gates - 1
+            share = cfg.random_leg_landing_share
+            if share is None or last_leg < n_gates:
+                self._start_leg = int(self.np_random.integers(1, last_leg + 1))
+            elif self.np_random.random() < share:
+                self._start_leg = n_gates
+            else:
+                self._start_leg = int(self.np_random.integers(1, n_gates))
+            self._gate_tracker.gates_passed = self._start_leg
+            init_state = self._build_leg_start_state(self._start_leg)
 
         eco_obs = self.ecosystem.reset(
             initial_state=init_state,
@@ -714,7 +818,6 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
         self._prev_position_w = self.ecosystem.sim.state.position_w.copy()
         self._prev_velocity_w = self.ecosystem.sim.state.velocity_w.copy()
         self._last_gate_hit_part = None
-        self._gate_tracker.reset()
         self._prev_weighted_dist = self._weighted_dist_to_active_target(self._prev_position_w)
         self._episode_pos_err_sum = 0.0
         self._episode_jerk_sum = 0.0
@@ -801,8 +904,8 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
             # Encourage gentle braking & controlled descent toward the launch pad
             v = gt_state.velocity_w
             v_xy = math.hypot(float(v[0]), float(v[1]))
-            excess_vz = max(0.0, -float(v[2]) - 1.0)
-            descent_ctrl = -0.80 * (excess_vz ** 2) - (
+            excess_vz = max(0.0, -float(v[2]) - cfg.landing_descent_soft_limit_m_s)
+            descent_ctrl = -cfg.landing_descent_weight * (excess_vz ** 2) - (
                 0.25 * (v_xy ** 2) if float(gt_state.position_w[2]) < 0.40 else 0.0
             )
             time_penalty = -0.25
@@ -871,6 +974,11 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
             + cfg.yaw_stick_effort_weight * (y_cmd * y_cmd)
         )
 
+        excess_speed = max(
+            0.0, float(np.linalg.norm(gt_state.velocity_w)) - cfg.race_speed_soft_limit_m_s
+        )
+        overspeed_penalty = -cfg.race_overspeed_weight * excess_speed**2
+
         crash_penalty = -float(cfg.gate_race_crash_penalty) if crashed else 0.0
 
         comps = {
@@ -884,6 +992,7 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
             "upright_attitude": upright_att,
             "tilt_penalty": tilt_penalty,
             "time_penalty": time_penalty,
+            "overspeed_penalty": overspeed_penalty,
             "rate_penalty": rate_penalty,
             "action_smoothness": action_smoothness,
             "stick_effort": stick_effort,
@@ -1015,7 +1124,8 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
             "ready_to_land": bool(self._gate_tracker.ready_to_land),
             "impact_vz_m_s": float(impact_vz),
             "gate_collision_part": self._last_gate_hit_part,
-            "gates_passed": int(self._gate_tracker.gates_passed),
+            # Gates flown in this episode; a random-leg start does not count the skipped ones
+            "gates_passed": int(self._gate_tracker.gates_passed) - self._start_leg,
             "laps_completed": int(self._gate_tracker.laps_completed),
             "total_gates": int(len(self._gate_tracker.gates)),
             "just_passed_gate": just_passed_gate,
