@@ -575,7 +575,7 @@ def launch_viewer(
     airframe: AirframeModel = "cad",
     fpv_hfov_deg: float = 125.0,
     camera_tilt_override_deg: float | None = None,
-    spawn_box_m: tuple[float, float, float, float, float, float] | None = None,
+    spawn_area_m: tuple[float, float, float, float] | None = None,
 ) -> int:
     """Launch the interactive Panda3D Engineering Cockpit window."""
     ckpt_watch_dir = _PROJECT_ROOT / "experiments" / "checkpoints"
@@ -951,16 +951,20 @@ def launch_viewer(
                     yaw = float(rng.uniform(-math.pi, math.pi))
                     q = quat_from_euler_xyz(float(roll), float(pitch), yaw)
                     self._rl_has_lifted_off = True
-                if spawn_box_m is not None:
-                    # Random start anywhere inside the user's box, already airborne at hover throttle
-                    x0, x1, y0, y1, z0, z1 = spawn_box_m
+                if spawn_area_m is not None and self.rl_driver.uses_ecosystem_links:
+                    # Random spot on the floor inside the user's area; takeoff starts from there as usual
+                    x0, x1, y0, y1 = spawn_area_m
                     pos = np.array(
-                        [rng.uniform(x0, x1), rng.uniform(y0, y1), rng.uniform(z0, z1)],
+                        [rng.uniform(x0, x1), rng.uniform(y0, y1), 0.0],
                         dtype=np.float64,
                     )
                     vel = np.zeros(3, dtype=np.float64)
-                    self._rl_has_lifted_off = True
-                    self._rl_prev_action = np.array([0.0, 0.0, 0.0, hover_action_thr], dtype=np.float64)
+                    yaw = float(
+                        (self.rl_driver.target_yaw_rad or math.pi / 2.0) + rng.uniform(-0.12, 0.12)
+                    )
+                    q = quat_from_euler_xyz(0.0, 0.0, yaw)
+                    self._rl_has_lifted_off = False
+                    self._rl_prev_action = np.array([0.0, 0.0, 0.0, -1.0], dtype=np.float64)
                 init_st = RigidBodyState(
                     position_w=pos,
                     velocity_w=vel,
@@ -1479,22 +1483,22 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
-        "--spawn-box",
+        "--spawn-area",
         type=float,
-        nargs=6,
-        metavar=("XMIN", "XMAX", "YMIN", "YMAX", "ZMIN", "ZMAX"),
+        nargs=4,
+        metavar=("XMIN", "XMAX", "YMIN", "YMAX"),
         default=None,
         help=(
-            "RL policy only: start each episode at a random point inside this world-frame box (meters), "
-            "already airborne. Example: --spawn-box -2 2 -2 2 1.0 2.0"
+            "RL policy only: each episode starts on the floor at a random spot inside this area (meters, "
+            "world frame), then takes off. Example: --spawn-area -1.5 1.5 -1.5 1.5"
         ),
     )
     args = parser.parse_args(argv)
-    if args.spawn_box is not None:
-        x0, x1, y0, y1, z0, z1 = args.spawn_box
-        if x0 > x1 or y0 > y1 or z0 > z1 or z0 <= 0.0:
-            parser.error("--spawn-box needs XMIN<=XMAX, YMIN<=YMAX, ZMIN<=ZMAX and ZMIN>0")
-        args.spawn_box = tuple(args.spawn_box)
+    if args.spawn_area is not None:
+        x0, x1, y0, y1 = args.spawn_area
+        if x0 > x1 or y0 > y1:
+            parser.error("--spawn-area needs XMIN<=XMAX and YMIN<=YMAX")
+        args.spawn_area = tuple(args.spawn_area)
 
     fpv_hfov_deg = 125.0
     camera_tilt_override_deg: float | None = None
@@ -1535,7 +1539,7 @@ def main(argv: list[str] | None = None) -> int:
         airframe=args.airframe,
         fpv_hfov_deg=fpv_hfov_deg,
         camera_tilt_override_deg=camera_tilt_override_deg,
-        spawn_box_m=args.spawn_box,
+        spawn_area_m=args.spawn_area,
     )
 
 
