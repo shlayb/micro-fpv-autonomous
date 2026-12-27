@@ -18,7 +18,7 @@ Single-folder Python engineering simulator for the **BETAFPV Air65 II** brushles
 - [x] **Phase 2 (6-DOF Physics Core):** ENU/FLU coordinate frames, scalar-first `[w, x, y, z]` quaternion algebra, immutable SI rigid-body state, integer-tick clock, component-wise `estimated` inertia/CG placeholder, explicit quad-X motor layout (`props_in`/`props_out`), fixed-step RK4 6-DOF integrator, and 2,000–20,000 Hz timestep convergence verification.
 - [x] **Phase 3 (Betaflight-Inspired Python Flight Controller):** RC-standard 1000–2000 µs input mapping (`Box[-1, 1]`), Actual/Legacy rate curves in SI rad/s, PT1/Biquad LPF & Notch filters, derivative-on-measurement rate PID + saturation-aware anti-windup + optional feedforward, and airmode Quad-X motor mixer synced with `QuadXMotorLayout`.
 - [x] **Phase 4 (Virtual Sensors, Battery & Headless Closed-Loop Simulation):** deterministic virtual gyro/accelerometer (`noise`, `bias`, `scale`, `quantization`, `latency`, independent sampling rates), complementary attitude estimator, `SensorObservation` vs `PrivilegedState` separation, baseline 1S LiHV Thevenin battery (`estimated`), JSONL flight-log recording/replay, and nested-loop headless `SimulationCore`.
-- [x] **Phase 5 (Panda3D Visualization & Virtual FPV Camera):** procedural Python Air65 II Champion 3D rig (ducts, motors, animated 3-blade props, FC, LAVA II battery, canopy, C03 lens, antenna), World ENU engineering arena, configurable FLU-aligned offscreen FPV camera (`RGB`/`GRAY`, `uint8`), telemetry HUD, and verified bit-for-bit headless vs rendered physics parity.
+- [x] **Phase 5 (Panda3D Visualization & Virtual FPV Camera):** procedural Python Air65 II Champion 3D rig (ducts, motors, animated 3-blade props, FC, LAVA II battery, canopy, C03 lens, antenna), World ENU engineering arena, configurable FLU-aligned offscreen FPV camera (`RGB`/`GRAY`, `uint8`), telemetry HUD, and verified bit-for-bit headless vs rendered physics parity. The viewer also has a [CAD model](#cad-airframe) of the Air65 II Racing.
 - [x] **Phase 6 (Gymnasium & Stable-Baselines3 PPO Baseline):** headless `Air65GymEnv` passing SB3 `check_env`, uniform `Box[-1, 1]` RC-standard 1000–2000 µs action space, Stage 1 hover/attitude-rate observation & decomposed reward telemetry, `RewardComponentsCallback`, reproducible PPO training with config snapshots, checkpoint save/reload, and deterministic evaluation metrics.
 - [ ] **Phase 7:** Racing gates and staged observation curriculum.
 - [ ] **Phase 8:** Hardware calibration data import and sim-to-real comparison tools.
@@ -32,6 +32,21 @@ python scripts/validate_physics.py
 This checks the physics core against closed-form solutions and all 27 vendor bench rows; every check must stay within 1 %. It verifies the solver, not the airframe: drag, inertia, `kQ`, motor lag, and battery resistance are still `estimated` because nobody has measured them on a real Air65 II. See [docs/PHYSICS_AUDIT.md](docs/PHYSICS_AUDIT.md) for the findings, parameter bounds, and which measurement to make first.
 
 Air temperature, pressure, humidity, wind, and gusts are set under `environment` in `configs/simulation.yaml`. Wind needs the high-fidelity aerodynamics model.
+
+## CAD airframe
+
+The viewer shows a CAD model of the Air65 II Racing, drawn at true size from vendor drawings and
+photos, with the camera at 27° (about ±1°, measured from a side photo). To see the older model:
+
+```bash
+python scripts/run_viewer.py --airframe procedural
+```
+
+- **Appearance only:** physics, contact points, and vehicle configs don't use it.
+- **Trained policies are unaffected:** their camera still sees the procedural model that they were
+  trained with, and `RendererConfig.airframe` defaults to `"procedural"`.
+- **Update it:** ask Claude for the design's mesh export (JSON) in the chat that made it, then run
+  `python scripts/import_cad_airframe.py whoop.json`.
 
 ## Training the gate race
 
@@ -59,6 +74,42 @@ latency or analog video noise:
 | After PPO fine-tuning | 96.3% | 96.3% |
 
 Keep each checkpoint next to its `_vecnormalize.pkl` file.
+
+### Training on the GPU
+
+`--backend warp` simulates every drone in one process on the GPU, instead of one process and one
+OpenGL window per drone. It needs an NVIDIA driver but neither a display nor a CUDA toolkit:
+
+```bash
+pip install -e ".[rl,vision,comms,gpu]"
+```
+
+Measure your computer first, then train:
+
+```bash
+python scripts/benchmark_warp.py
+```
+
+```bash
+python -m air65sim.rl.pretrain --backend warp
+```
+
+```bash
+python -m air65sim.rl.train_visual --backend warp --n-envs 256 --timesteps 500000 --learning-rate 5e-5 --critic-warmup 50000 --log-std -3.0 --resume experiments/checkpoints/<checkpoint>.zip
+```
+
+Checkpoints work in both simulators, so the viewer and evaluation commands stay the same.
+
+- **Supported:** `gate_race` with `gate_detector_240p` and the high-fidelity Champion model, including
+  domain randomization and link latency. Other modes stop with an error; use `--backend cpu`.
+- **Accuracy:** without sensor noise, physics and flight controller match `SimulationCore` to
+  rounding error. The camera draws only what the gate detector looks at, and the detector itself is
+  the same code. In a few frames, with a gate edge right behind the drone's own ducts, the detected
+  corners differ.
+- **Batch size:** PPO collects at least 64 steps per drone, so 256 drones give 16,384 steps per
+  update. Raise `--timesteps` along with `--n-envs`. Pretraining works best with about 32.
+- **Without a GPU** it also runs on the CPU (`--sim-device cpu`); the camera is then the slow part.
+- `--device` is only where PyTorch keeps the policy. The CPU is normally faster for this small network.
 
 ## Quickstart (Phase 0)
 

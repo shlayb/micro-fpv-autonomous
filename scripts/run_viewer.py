@@ -45,8 +45,13 @@ from air65sim.core import RigidBodyState, SimulationCore
 from air65sim.physics.obstacles import DEFAULT_ARENA_GATES, GateCollisionChecker, GateProgressTracker
 from air65sim.physics.quaternion import quat_from_euler_xyz, quat_to_euler_xyz, quat_to_rotation_matrix
 from air65sim.utils.config import load_vehicle_config
+from air65sim.visualization.cad_air65 import (
+    AirframeModel,
+    build_air65_airframe,
+    split_policy_view,
+)
 from air65sim.visualization.hud import EngineeringCockpitHUD
-from air65sim.visualization.procedural_air65 import _build_cylinder_geom, build_procedural_air65
+from air65sim.visualization.procedural_air65 import _build_cylinder_geom
 from air65sim.visualization.scene import build_engineering_arena
 
 
@@ -567,6 +572,7 @@ def launch_viewer(
     max_frames: int | None = None,
     screenshot_path: Path | None = None,
     offscreen: bool = False,
+    airframe: AirframeModel = "cad",
 ) -> int:
     """Launch the interactive Panda3D Engineering Cockpit window."""
     ckpt_watch_dir = _PROJECT_ROOT / "experiments" / "checkpoints"
@@ -680,10 +686,24 @@ def launch_viewer(
             self._watch_last_check_t: float = time.perf_counter()
             self._watch_flash_until: float = 0.0
 
-            # Build sleek ENU test-lab arena & high-detail procedural Air65 II rig
+            # Build sleek ENU test-lab arena & high-detail Air65 II rig
             # (uses scene.py's configured default half_extent_m & gate geometry)
             self.arena_np = build_engineering_arena(self.render, enable_fog=True)
-            self.rig = build_procedural_air65(self.render, self.sim.motor_layout, vehicle_cfg=veh_cfg)
+            self.rig = build_air65_airframe(
+                self.render, self.sim.motor_layout, veh_cfg, airframe=airframe
+            )
+            policy_view_rig = self.rig
+            if airframe != "procedural" and rl_driver is not None and rl_driver.uses_fpv_camera:
+                # The policy keeps seeing the airframe that it was trained with
+                policy_view_rig = build_air65_airframe(
+                    self.render, self.sim.motor_layout, veh_cfg, airframe="procedural"
+                )
+                self.rig = split_policy_view(
+                    self.rig,
+                    policy_view_rig,
+                    people_camera=self.cam.node(),
+                    policy_mask=BitMask32.bit(1),
+                )
 
             # Visual translucent cyan target hover ring (visible to human viewer, hidden from AI FPV camera!)
             self._target_ring_np: Any = None
@@ -706,10 +726,13 @@ def launch_viewer(
                 ring_np.hide(BitMask32.bit(1))
                 self._target_ring_np = ring_np
 
-            # FPV camera mount aligned to FLU +X forward, 18 deg uptilt
+            # FPV camera mount aligned to FLU +X forward, at the modeled lens if there is one
             self.fpv_mount = self.rig.root_np.attachNewNode("fpv_camera_mount")
-            self.fpv_mount.setPos(0.020, 0.0, 0.010)
-            self.fpv_mount.setHpr(-90.0, 18.0, 0.0)
+            self.fpv_mount.setPos(*(self.rig.camera_position_m or (0.020, 0.0, 0.010)))
+            fpv_tilt_deg = self.rig.camera_tilt_deg
+            if fpv_tilt_deg is None:
+                fpv_tilt_deg = 18.0
+            self.fpv_mount.setHpr(-90.0, fpv_tilt_deg, 0.0)
 
             # Live offscreen FPV camera + Picture-in-Picture HUD preview for Jalur-2 visual/detector policies
             self._rl_fpv_backend: Any = None
@@ -729,7 +752,7 @@ def launch_viewer(
                 self._rl_fpv_backend = Panda3DFPVCamera(
                     graphics_engine=self.graphicsEngine,
                     graphics_pipe=self.pipe,
-                    drone_root_np=self.rig.root_np,
+                    drone_root_np=policy_view_rig.root_np,
                     config=cam_cfg,
                     name="rl_eye_fpv",
                 )
@@ -787,6 +810,7 @@ def launch_viewer(
                 physics_hz=self.sim.config.physics_hz,
                 controller_hz=self.sim.config.controller_hz,
                 gyro_hz=self.sim.config.imu.gyro.sample_rate_hz,
+                fpv_tilt_deg=fpv_tilt_deg,
                 on_cycle_camera=self._cycle_camera,
                 on_toggle_mode=self._toggle_mode,
                 on_reset=self._reset_sim,
@@ -1421,6 +1445,12 @@ def main(argv: list[str] | None = None) -> int:
         choices=("CHASE", "FPV_ONBOARD", "GROUND_SPOTTER"),
         default="CHASE",
     )
+    parser.add_argument(
+        "--airframe",
+        choices=("cad", "procedural"),
+        default="cad",
+        help="Drone model to show. RL policies always see the procedural one they trained with.",
+    )
     parser.add_argument("--max-frames", type=int, default=None)
     parser.add_argument("--screenshot", type=Path, default=None)
     parser.add_argument("--offscreen", action="store_true")
@@ -1442,6 +1472,7 @@ def main(argv: list[str] | None = None) -> int:
         max_frames=args.max_frames,
         screenshot_path=args.screenshot,
         offscreen=args.offscreen,
+        airframe=args.airframe,
     )
 
 

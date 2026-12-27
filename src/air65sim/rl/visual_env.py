@@ -386,6 +386,108 @@ class VirtualEcosystemEnvConfig:
             )
 
 
+def sample_initial_state(
+    rng: np.random.Generator, config: VirtualEcosystemEnvConfig
+) -> RigidBodyState:
+    """Random start on the launch pad, or in the air when `takeoff_from_ground` is off."""
+    cfg = config
+    target_pos = np.array(cfg.target_position_w, dtype=np.float64)
+    if cfg.takeoff_from_ground:
+        if not cfg.randomize_init:
+            q0 = quat_from_euler_xyz(0.0, 0.0, cfg.target_yaw_rad)
+            return RigidBodyState.zeros(
+                position_w=(target_pos[0], target_pos[1], 0.0),
+                quaternion_wb=q0,
+            )
+        dx = float(rng.uniform(-cfg.init_pos_noise_m, cfg.init_pos_noise_m))
+        dy = float(rng.uniform(-cfg.init_pos_noise_m, cfg.init_pos_noise_m))
+        yaw = cfg.target_yaw_rad + float(
+            rng.uniform(-cfg.init_yaw_noise_rad, cfg.init_yaw_noise_rad)
+        )
+        quat = quat_from_euler_xyz(0.0, 0.0, yaw)
+        return RigidBodyState(
+            position_w=np.array(
+                [target_pos[0] + dx, target_pos[1] + dy, 0.0], dtype=np.float64
+            ),
+            velocity_w=np.zeros(3, dtype=np.float64),
+            quaternion_wb=quat,
+            omega_b=np.zeros(3, dtype=np.float64),
+            time_s=0.0,
+        )
+
+    if not cfg.randomize_init:
+        q0 = quat_from_euler_xyz(0.0, 0.0, cfg.target_yaw_rad)
+        return RigidBodyState.zeros(position_w=target_pos, quaternion_wb=q0)
+
+    pos = target_pos + rng.uniform(-cfg.init_pos_noise_m, cfg.init_pos_noise_m, size=3)
+    pos[2] = max(cfg.crash_z_m + 0.25, float(pos[2]))
+    vel = rng.uniform(-cfg.init_vel_noise_m_s, cfg.init_vel_noise_m_s, size=3)
+    roll, pitch = rng.uniform(-cfg.init_tilt_noise_rad, cfg.init_tilt_noise_rad, size=2)
+    yaw = cfg.target_yaw_rad + float(
+        rng.uniform(-cfg.init_yaw_noise_rad, cfg.init_yaw_noise_rad)
+    )
+    quat = quat_from_euler_xyz(float(roll), float(pitch), yaw)
+    return RigidBodyState(
+        position_w=pos,
+        velocity_w=vel,
+        quaternion_wb=quat,
+        omega_b=np.zeros(3, dtype=np.float64),
+        time_s=0.0,
+    )
+
+
+def sample_start_leg(
+    rng: np.random.Generator, config: VirtualEcosystemEnvConfig, n_gates: int
+) -> int:
+    """Leg an episode starts on: 0 is the normal start, leg n flies to gate n after n gates."""
+    cfg = config
+    if (
+        cfg.task != "gate_race"
+        or cfg.random_leg_start_prob <= 0.0
+        or rng.random() >= cfg.random_leg_start_prob
+    ):
+        return 0
+    last_leg = n_gates if cfg.target_laps == 1 else n_gates - 1  # the last leg is the landing
+    share = cfg.random_leg_landing_share
+    if share is None or last_leg < n_gates:
+        return int(rng.integers(1, last_leg + 1))
+    if rng.random() < share:
+        return n_gates
+    return int(rng.integers(1, n_gates))
+
+
+def sample_leg_start_state(
+    rng: np.random.Generator,
+    config: VirtualEcosystemEnvConfig,
+    gates: tuple[GateObstacleSpec, ...],
+    leg: int,
+) -> RigidBodyState:
+    """Flight just past gate `leg - 1`, facing the target of leg `leg`."""
+    prev_gate = gates[leg - 1]
+    nx, ny = prev_gate.resolved_pass_dir_xy
+    ahead = float(rng.uniform(0.12, 0.35))
+    side = float(rng.uniform(-0.15, 0.15))
+    cx, cy, cz = prev_gate.opening_center_w
+    pos = np.array(
+        [cx + ahead * nx - side * ny, cy + ahead * ny + side * nx, cz + rng.uniform(-0.12, 0.12)],
+        dtype=np.float64,
+    )
+    if leg < len(gates):
+        target = gates[leg].opening_center_w
+    else:
+        target = config.landing_pad_w
+    yaw_pass = math.atan2(ny, nx)
+    yaw_target = math.atan2(target[1] - pos[1], target[0] - pos[0])
+    turn = math.remainder(yaw_target - yaw_pass, 2.0 * math.pi)
+    yaw = yaw_pass + float(rng.uniform(0.0, 1.0)) * turn
+    speed = float(rng.uniform(0.0, config.random_leg_max_speed_m_s))
+    return RigidBodyState.zeros(
+        position_w=pos,
+        velocity_w=(speed * nx, speed * ny, 0.0),
+        quaternion_wb=quat_from_euler_xyz(0.0, 0.0, yaw),
+    )
+
+
 class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
     """Sim-to-real Gymnasium RL environment over MAVLink 20 Hz + FPV Camera + Virtual RC 100 Hz."""
 
@@ -546,85 +648,13 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
         self._episode_pos_err_sum: float = 0.0
         self._episode_jerk_sum: float = 0.0
 
-    def _build_leg_start_state(self, leg: int) -> RigidBodyState:
-        """Flight just past gate `leg - 1`, facing the target of leg `leg`."""
-        rng = self.np_random
-        prev_gate = self._gate_tracker.gates[leg - 1]
-        nx, ny = prev_gate.resolved_pass_dir_xy
-        ahead = float(rng.uniform(0.12, 0.35))
-        side = float(rng.uniform(-0.15, 0.15))
-        cx, cy, cz = prev_gate.opening_center_w
-        pos = np.array(
-            [cx + ahead * nx - side * ny, cy + ahead * ny + side * nx, cz + rng.uniform(-0.12, 0.12)],
-            dtype=np.float64,
-        )
-        if leg < len(self._gate_tracker.gates):
-            target = self._gate_tracker.gates[leg].opening_center_w
-        else:
-            target = self.config.landing_pad_w
-        yaw_pass = math.atan2(ny, nx)
-        yaw_target = math.atan2(target[1] - pos[1], target[0] - pos[0])
-        turn = math.remainder(yaw_target - yaw_pass, 2.0 * math.pi)
-        yaw = yaw_pass + float(rng.uniform(0.0, 1.0)) * turn
-        speed = float(rng.uniform(0.0, self.config.random_leg_max_speed_m_s))
-        return RigidBodyState.zeros(
-            position_w=pos,
-            velocity_w=(speed * nx, speed * ny, 0.0),
-            quaternion_wb=quat_from_euler_xyz(0.0, 0.0, yaw),
-        )
-
     def _build_initial_state(self, options: dict[str, Any] | None) -> RigidBodyState:
         if options is not None and "initial_state" in options:
             st = options["initial_state"]
             if not isinstance(st, RigidBodyState):
                 raise TypeError("options['initial_state'] must be a RigidBodyState.")
             return st
-
-        cfg = self.config
-        if cfg.takeoff_from_ground:
-            if not cfg.randomize_init:
-                q0 = quat_from_euler_xyz(0.0, 0.0, cfg.target_yaw_rad)
-                return RigidBodyState.zeros(
-                    position_w=(self._target_pos[0], self._target_pos[1], 0.0),
-                    quaternion_wb=q0,
-                )
-            rng = self.np_random
-            dx = float(rng.uniform(-cfg.init_pos_noise_m, cfg.init_pos_noise_m))
-            dy = float(rng.uniform(-cfg.init_pos_noise_m, cfg.init_pos_noise_m))
-            yaw = cfg.target_yaw_rad + float(
-                rng.uniform(-cfg.init_yaw_noise_rad, cfg.init_yaw_noise_rad)
-            )
-            quat = quat_from_euler_xyz(0.0, 0.0, yaw)
-            return RigidBodyState(
-                position_w=np.array(
-                    [self._target_pos[0] + dx, self._target_pos[1] + dy, 0.0], dtype=np.float64
-                ),
-                velocity_w=np.zeros(3, dtype=np.float64),
-                quaternion_wb=quat,
-                omega_b=np.zeros(3, dtype=np.float64),
-                time_s=0.0,
-            )
-
-        if not cfg.randomize_init:
-            q0 = quat_from_euler_xyz(0.0, 0.0, cfg.target_yaw_rad)
-            return RigidBodyState.zeros(position_w=self._target_pos, quaternion_wb=q0)
-
-        rng = self.np_random
-        pos = self._target_pos + rng.uniform(-cfg.init_pos_noise_m, cfg.init_pos_noise_m, size=3)
-        pos[2] = max(cfg.crash_z_m + 0.25, float(pos[2]))
-        vel = rng.uniform(-cfg.init_vel_noise_m_s, cfg.init_vel_noise_m_s, size=3)
-        roll, pitch = rng.uniform(-cfg.init_tilt_noise_rad, cfg.init_tilt_noise_rad, size=2)
-        yaw = cfg.target_yaw_rad + float(
-            rng.uniform(-cfg.init_yaw_noise_rad, cfg.init_yaw_noise_rad)
-        )
-        quat = quat_from_euler_xyz(float(roll), float(pitch), yaw)
-        return RigidBodyState(
-            position_w=pos,
-            velocity_w=vel,
-            quaternion_wb=quat,
-            omega_b=np.zeros(3, dtype=np.float64),
-            time_s=0.0,
-        )
+        return sample_initial_state(self.np_random, self.config)
 
     def _push_frame_and_pack_obs(self, eco_obs: dict[str, NDArray[Any]], *, reset: bool) -> Any:
         telem = encode_mavlink_telemetry_vector(
@@ -770,25 +800,14 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
             )
 
         self._gate_tracker.reset()
-        cfg = self.config
-        if (
-            cfg.task == "gate_race"
-            and cfg.random_leg_start_prob > 0.0
-            and not (options and "initial_state" in options)
-            and self.np_random.random() < cfg.random_leg_start_prob
-        ):
-            # Leg n = fly to gate n after passing n gates; the last leg is the landing.
-            n_gates = len(self._gate_tracker.gates)
-            last_leg = n_gates if cfg.target_laps == 1 else n_gates - 1
-            share = cfg.random_leg_landing_share
-            if share is None or last_leg < n_gates:
-                self._start_leg = int(self.np_random.integers(1, last_leg + 1))
-            elif self.np_random.random() < share:
-                self._start_leg = n_gates
-            else:
-                self._start_leg = int(self.np_random.integers(1, n_gates))
-            self._gate_tracker.gates_passed = self._start_leg
-            init_state = self._build_leg_start_state(self._start_leg)
+        if not (options and "initial_state" in options):
+            gates = self._gate_tracker.gates
+            self._start_leg = sample_start_leg(self.np_random, self.config, len(gates))
+            if self._start_leg > 0:
+                self._gate_tracker.gates_passed = self._start_leg
+                init_state = sample_leg_start_state(
+                    self.np_random, self.config, gates, self._start_leg
+                )
 
         eco_obs = self.ecosystem.reset(
             initial_state=init_state,
