@@ -60,6 +60,42 @@ latency or analog video noise:
 
 Keep each checkpoint next to its `_vecnormalize.pkl` file.
 
+### Training on the GPU
+
+`--backend warp` simulates every drone in one process on the GPU, instead of one process and one
+OpenGL window per drone. It needs an NVIDIA driver but neither a display nor a CUDA toolkit:
+
+```bash
+pip install -e ".[rl,vision,comms,gpu]"
+```
+
+Measure your computer first, then train:
+
+```bash
+python scripts/benchmark_warp.py
+```
+
+```bash
+python -m air65sim.rl.pretrain --backend warp
+```
+
+```bash
+python -m air65sim.rl.train_visual --backend warp --n-envs 256 --timesteps 500000 --learning-rate 5e-5 --critic-warmup 50000 --log-std -3.0 --resume experiments/checkpoints/<checkpoint>.zip
+```
+
+Checkpoints work in both simulators, so the viewer and evaluation commands stay the same.
+
+- **Supported:** `gate_race` with `gate_detector_240p` and the high-fidelity Champion model, including
+  domain randomization and link latency. Other modes stop with an error; use `--backend cpu`.
+- **Accuracy:** without sensor noise, physics and flight controller match `SimulationCore` to
+  rounding error. The camera draws only what the gate detector looks at, and the detector itself is
+  the same code. In a few frames, with a gate edge right behind the drone's own ducts, the detected
+  corners differ.
+- **Batch size:** PPO collects at least 64 steps per drone, so 256 drones give 16,384 steps per
+  update. Raise `--timesteps` along with `--n-envs`. Pretraining works best with about 32.
+- **Without a GPU** it also runs on the CPU (`--sim-device cpu`); the camera is then the slow part.
+- `--device` is only where PyTorch keeps the policy. The CPU is normally faster for this small network.
+
 ## Quickstart (Phase 0)
 
 Run the Phase 0 verification suite:
