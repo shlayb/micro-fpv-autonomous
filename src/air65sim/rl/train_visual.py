@@ -12,6 +12,7 @@ VirtualRCLink -> VirtualRCReceiver -> 4 kHz Python FC -> 10 kHz 6-DOF Level-3 ph
 Usage:
   python -m air65sim.rl.train_visual --timesteps 80000 --n-envs 4
   python -m air65sim.rl.train_visual --mode telemetry_only --timesteps 100000 --n-envs 6
+  python -m air65sim.rl.train_visual --backend warp --n-envs 256 --timesteps 2000000   # GPU
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ import math
 import os
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import gymnasium as gym
 import numpy as np
@@ -54,6 +55,8 @@ from air65sim.utils.config import (
 )
 from air65sim.utils.logging import configure_logging
 from air65sim.utils.reproducibility import seed_everything, write_config_snapshot
+
+SimBackend = Literal["cpu", "warp"]
 
 
 class VisualTelemetryExtractor(BaseFeaturesExtractor):
@@ -209,8 +212,12 @@ class BestVisualPolicyEvalCallback(BaseCallback):
         n_eval_episodes: int = 4,
         base_seed: int = 2000,
         verbose: int = 1,
+        backend: SimBackend = "cpu",
+        sim_device: str = "auto",
     ) -> None:
         super().__init__(verbose=verbose)
+        self._backend = backend
+        self._sim_device = sim_device
         self._project_root = Path(project_root)
         self._env_config = env_config
         self._best_stem = Path(best_checkpoint_stem)
@@ -221,10 +228,20 @@ class BestVisualPolicyEvalCallback(BaseCallback):
         self.best_mean_reward: float = -float("inf")
         self.best_checkpoint_path: Path | None = None
         self.best_vecnormalize_path: Path | None = None
-        self._eval_env: VirtualEcosystemGymEnv | None = None
+        self._eval_env: Any = None
         self.history: list[dict[str, float]] = []
 
     def _on_training_start(self) -> None:
+        if self._backend == "warp":
+            from air65sim.gpu.race_env import WarpGateRaceVecEnv
+
+            self._eval_env = WarpGateRaceVecEnv(
+                self._n_eval_episodes,
+                self._env_config,
+                project_root=self._project_root,
+                device=self._sim_device,
+            )
+            return
         self._eval_env = VirtualEcosystemGymEnv(
             project_root=self._project_root,
             config=self._env_config,
@@ -249,44 +266,48 @@ class BestVisualPolicyEvalCallback(BaseCallback):
             return np.clip((obs - mean) / np.sqrt(var + eps), -clip_obs, clip_obs).astype(np.float32)
         return obs
 
-    def _run_eval(self) -> None:
-        assert self._eval_env is not None
-        ep_rewards: list[float] = []
-        ep_lengths: list[int] = []
-        ep_pos_errs: list[float] = []
-        ep_gates: list[float] = []
-        ep_laps: list[float] = []
-        successes = 0
-        landings = 0
-        crashes = 0
-
+    def _fly_one_by_one(self) -> list[dict[str, Any]]:
+        """Final `info` of every evaluation episode, plus its `episode` totals."""
+        results = []
         for i in range(self._n_eval_episodes):
             obs, _info = self._eval_env.reset(seed=self._base_seed + i)
             done = False
             ep_rew = 0.0
-            ep_len = 0
-            pos_errs: list[float] = []
-            last_info: dict[str, Any] = {}
+            info: dict[str, Any] = {}
             while not done:
                 norm_obs = self._normalize_obs_if_needed(obs)
                 action, _ = self.model.predict(norm_obs, deterministic=True)
                 obs, reward, terminated, truncated, info = self._eval_env.step(action)
                 ep_rew += float(reward)
-                ep_len += 1
-                pos_errs.append(float(info["position_error_m"]))
-                last_info = info
                 done = bool(terminated or truncated)
-            ep_rewards.append(ep_rew)
-            ep_lengths.append(ep_len)
-            ep_pos_errs.append(float(np.mean(pos_errs)) if pos_errs else 0.0)
-            ep_gates.append(float(last_info.get("gates_passed", 0)))
-            ep_laps.append(float(last_info.get("laps_completed", 0)))
-            if last_info.get("landed_safely"):
-                landings += 1
-            if last_info.get("is_success"):
-                successes += 1
-            if last_info.get("termination_reason") is not None:
-                crashes += 1
+            results.append({**info, "episode": {"r": ep_rew, "l": info["step_count"]}})
+        return results
+
+    def _fly_batch(self) -> list[dict[str, Any]]:
+        """Like `_fly_one_by_one`, with one environment of the batch per episode."""
+        env = self._eval_env
+        env.seed(self._base_seed)
+        obs = env.reset()
+        results: list[dict[str, Any] | None] = [None] * env.num_envs
+        while any(r is None for r in results):
+            action, _ = self.model.predict(self._normalize_obs_if_needed(obs), deterministic=True)
+            obs, _, dones, infos = env.step(action)
+            for i in np.flatnonzero(dones):
+                if results[i] is None:
+                    results[i] = infos[i]
+        return [r for r in results if r is not None]
+
+    def _run_eval(self) -> None:
+        assert self._eval_env is not None
+        episodes = self._fly_batch() if self._backend == "warp" else self._fly_one_by_one()
+        ep_rewards = [float(e["episode"]["r"]) for e in episodes]
+        ep_lengths = [int(e["episode"]["l"]) for e in episodes]
+        ep_pos_errs = [float(e["mean_episode_pos_error_m"]) for e in episodes]
+        ep_gates = [float(e["gates_passed"]) for e in episodes]
+        ep_laps = [float(e["laps_completed"]) for e in episodes]
+        landings = sum(bool(e["landed_safely"]) for e in episodes)
+        successes = sum(bool(e["is_success"]) for e in episodes)
+        crashes = sum(e["termination_reason"] is not None for e in episodes)
 
         mean_rew = float(np.mean(ep_rewards))
         mean_len = float(np.mean(ep_lengths))
@@ -444,8 +465,14 @@ def train_visual_ppo(
     log_std: float | None = None,
     device: str = "auto",
     verbose: int = 1,
+    backend: SimBackend = "cpu",
+    sim_device: str = "auto",
 ) -> VisualPPOTrainResult:
-    """Train Jalur-2 PPO strictly through 240p Vision + MAVLink 20 Hz + Virtual RC 100 Hz."""
+    """Train Jalur-2 PPO strictly through 240p Vision + MAVLink 20 Hz + Virtual RC 100 Hz.
+
+    `backend="warp"` steps all environments in one process on `sim_device` (normally the GPU);
+    `device` is where PyTorch keeps the policy.
+    """
     root = Path(project_root)
     logger = configure_logging("INFO")
 
@@ -503,21 +530,26 @@ def train_visual_ppo(
     # Only raw-pixel end-to-end mode uses MultiInputPolicy + Dict image space
     is_raw_pixel_cnn = active_env_cfg.observation_mode == "telemetry_plus_video"
 
-    # Pre-training SB3 check_env gate
-    probe_env = VirtualEcosystemGymEnv(
-        project_root=root, config=active_env_cfg, render_mode=None
-    )
-    try:
-        check_env(probe_env, warn=True)
-        hover_throttle_action = float(probe_env._hover_throttle_action)
-    finally:
-        probe_env.close()
-    logger.info(
-        "SB3 check_env PASSED for VirtualEcosystemGymEnv (mode=%s, high_fidelity=%s, hover_thr=%.3f).",
-        active_env_cfg.observation_mode,
-        active_env_cfg.high_fidelity_physics,
-        hover_throttle_action,
-    )
+    if backend == "warp":
+        from air65sim.gpu.race_env import check_supported
+
+        check_supported(active_env_cfg)
+    else:
+        # Pre-training SB3 check_env gate
+        probe_env = VirtualEcosystemGymEnv(
+            project_root=root, config=active_env_cfg, render_mode=None
+        )
+        try:
+            check_env(probe_env, warn=True)
+            hover_throttle_action = float(probe_env._hover_throttle_action)
+        finally:
+            probe_env.close()
+        logger.info(
+            "SB3 check_env PASSED for VirtualEcosystemGymEnv (mode=%s, high_fidelity=%s, hover_thr=%.3f).",
+            active_env_cfg.observation_mode,
+            active_env_cfg.high_fidelity_physics,
+            hover_throttle_action,
+        )
 
     exp_root = (root / "experiments") if output_dir is None else Path(output_dir)
     ckpt_dir = exp_root / "checkpoints"
@@ -542,6 +574,7 @@ def train_visual_ppo(
             "vehicle": veh_cfg,
             "controller": ctrl_cfg,
             "ecosystem_env": asdict(active_env_cfg),
+            "simulator": {"backend": backend, "sim_device": sim_device, "n_envs": int(n_envs)},
         },
     )
 
@@ -594,12 +627,22 @@ def train_visual_ppo(
         per_env = int(math.ceil(per_env / step_quantum) * step_quantum)
         ppo_kwargs["n_steps"] = per_env
 
-    env_fns = [
-        _VisualEnvFactory(root, active_env_cfg, active_seed + i)
-        for i in range(max(1, n_envs))
-    ]
-    spawn_subproc = (n_envs > 1) if use_subproc is None else bool(use_subproc and n_envs > 1)
-    base_vec_env = SubprocVecEnv(env_fns) if spawn_subproc else DummyVecEnv(env_fns)
+    base_vec_env: Any
+    if backend == "warp":
+        from air65sim.gpu.race_env import WarpGateRaceVecEnv
+
+        base_vec_env = WarpGateRaceVecEnv(
+            n_envs, active_env_cfg, project_root=root, device=sim_device, seed=active_seed
+        )
+        hover_throttle_action = base_vec_env._hover_throttle_action
+        logger.info("Simulating %d environments on %s.", n_envs, base_vec_env.sim_device)
+    else:
+        env_fns = [
+            _VisualEnvFactory(root, active_env_cfg, active_seed + i)
+            for i in range(max(1, n_envs))
+        ]
+        spawn_subproc = (n_envs > 1) if use_subproc is None else bool(use_subproc and n_envs > 1)
+        base_vec_env = SubprocVecEnv(env_fns) if spawn_subproc else DummyVecEnv(env_fns)
     gamma_val = float(ppo_kwargs.get("gamma", 0.99))
 
     resume_vn_path = (
@@ -693,11 +736,12 @@ def train_visual_ppo(
         callbacks: list[Any] = [reward_cb, LiveCheckpointCallback(ckpt_dir / "_live_latest")]
         if critic_warmup_steps > 0:
             callbacks.append(CriticWarmupCallback(critic_warmup_steps))
-        active_eval_freq = (
-            int(eval_freq)
-            if eval_freq is not None
-            else (8_192 if total_timesteps >= 8_192 else 0)
-        )
+        if eval_freq is not None:
+            active_eval_freq = int(eval_freq)
+        elif total_timesteps < 8_192:
+            active_eval_freq = 0
+        else:  # a large batch collects 8192 steps in a second or two
+            active_eval_freq = min(65_536, int(total_timesteps)) if backend == "warp" else 8_192
         best_cb: BestVisualPolicyEvalCallback | None = None
         if active_eval_freq > 0:
             best_cb = BestVisualPolicyEvalCallback(
@@ -706,9 +750,12 @@ def train_visual_ppo(
                 env_config=replace(active_env_cfg, random_leg_start_prob=0.0),
                 best_checkpoint_stem=best_stem,
                 eval_freq_timesteps=active_eval_freq,
-                n_eval_episodes=10,  # with 4, a lucky flight often picked the "best" policy
+                # with 4, a lucky flight often picked the "best" policy
+                n_eval_episodes=64 if backend == "warp" else 10,
                 base_seed=2000,
                 verbose=int(verbose),
+                backend=backend,
+                sim_device=sim_device,
             )
             callbacks.append(best_cb)
 
@@ -812,8 +859,28 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--config", type=Path, default=None)
     parser.add_argument("--timesteps", type=int, default=80_000)
-    parser.add_argument("--n-envs", type=int, default=4)
-    parser.add_argument("--eval-freq", type=int, default=8_192)
+    parser.add_argument(
+        "--backend",
+        choices=("cpu", "warp"),
+        default="cpu",
+        help="Simulator: cpu = one process per environment (all modes); warp = all environments in "
+        "one batch on the GPU (gate_race with gate_detector_240p only).",
+    )
+    parser.add_argument(
+        "--sim-device",
+        type=str,
+        default="auto",
+        help="Device of --backend warp: auto (GPU if present), cuda, cuda:N or cpu.",
+    )
+    parser.add_argument(
+        "--n-envs", type=int, default=None, help="Default: 4, or 256 with --backend warp."
+    )
+    parser.add_argument(
+        "--eval-freq",
+        type=int,
+        default=None,
+        help="Timesteps between evaluations; 0 = off (default: 8192, or 65536 with --backend warp).",
+    )
     parser.add_argument("--width", type=int, default=320, help="FPV camera width in pixels (default 320 for 240p).")
     parser.add_argument("--height", type=int, default=240, help="FPV camera height in pixels (default 240 for 240p).")
     parser.add_argument("--seed", type=int, default=42)
@@ -901,7 +968,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Gate-detector input: number of recent 34-D vectors the policy sees "
         "(default: same as the --resume checkpoint, else 1).",
     )
-    parser.add_argument("--device", type=str, default="auto")
+    parser.add_argument(
+        "--device",
+        type=str,
+        default="auto",
+        help="PyTorch device of the policy (auto: CPU for the small MLP, which is faster there).",
+    )
     parser.add_argument(
         "--no-subproc",
         action="store_true",
@@ -929,7 +1001,7 @@ def main(argv: list[str] | None = None) -> int:
         target_laps=args.target_laps,
         yolo_weights_path=args.yolo_weights,
         total_timesteps=args.timesteps,
-        n_envs=args.n_envs,
+        n_envs=args.n_envs or (256 if args.backend == "warp" else 4),
         seed=args.seed,
         high_fidelity=not args.no_high_fidelity,
         takeoff_from_ground=not args.air_spawn,
@@ -950,6 +1022,8 @@ def main(argv: list[str] | None = None) -> int:
         log_std=args.log_std,
         device=args.device,
         verbose=args.verbose,
+        backend=args.backend,
+        sim_device=args.sim_device,
     )
     return 0
 

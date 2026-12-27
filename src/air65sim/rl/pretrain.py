@@ -34,12 +34,19 @@ import numpy as np
 import torch
 from numpy.typing import NDArray
 from stable_baselines3 import PPO
-from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
+from stable_baselines3.common.vec_env import (
+    DummyVecEnv,
+    SubprocVecEnv,
+    VecEnvWrapper,
+    VecNormalize,
+)
 from torch import nn
 
+from air65sim.core.simulator import SimulationCore
+from air65sim.physics.obstacles import GateProgressTracker
 from air65sim.physics.quaternion import quat_to_euler_xyz, quat_to_rotation_matrix
 from air65sim.rl.train import format_utc7_timestamp
-from air65sim.rl.train_visual import pin_observation_statistics
+from air65sim.rl.train_visual import SimBackend, pin_observation_statistics
 from air65sim.rl.visual_env import VirtualEcosystemEnvConfig, VirtualEcosystemGymEnv
 from air65sim.utils.config import load_rl_config
 from air65sim.utils.logging import configure_logging
@@ -61,25 +68,33 @@ class TeacherConfig:
     landing_descent_m_s: float = 0.45
 
 
-class GateRaceTeacher:
+class GateRaceAutopilot:
     """Cascaded velocity -> tilt -> rate autopilot reading simulator ground truth."""
 
-    def __init__(self, env: VirtualEcosystemGymEnv, config: TeacherConfig | None = None) -> None:
-        self.env = env
+    def __init__(
+        self,
+        sim: SimulationCore,
+        hover_throttle_action: float,
+        config: TeacherConfig | None = None,
+    ) -> None:
         self.config = config or TeacherConfig()
+        self._rates = sim.config.controller.rates
+        self._gravity = sim.config.gravity_m_s2
+        self._hover = 0.5 * (hover_throttle_action + 1.0)
 
     def _rate_to_stick(self, rate_rad_s: float, axis: str) -> float:
         """Invert the zero-expo Actual Rates curve of the flight controller."""
-        curve = getattr(self.env.ecosystem.sim.config.controller.rates, axis)
+        curve = getattr(self._rates, axis)
         center = curve.center_sensitivity_deg_s
         span = curve.max_rate_deg_s - center
         rate = abs(math.degrees(rate_rad_s))
         stick = (math.sqrt(center * center + 4.0 * span * rate) - center) / (2.0 * span)
         return math.copysign(min(stick, 1.0), rate_rad_s)
 
-    def _desired_velocity(self, position: NDArray[np.float64]) -> NDArray[np.float64]:
+    def _desired_velocity(
+        self, position: NDArray[np.float64], tracker: GateProgressTracker
+    ) -> NDArray[np.float64]:
         cfg = self.config
-        tracker = self.env._gate_tracker
         target = tracker.active_target_w()
         index = tracker.active_gate_index
         to_target = target - position
@@ -103,26 +118,29 @@ class GateRaceTeacher:
             velocity = forward * normal + cfg.centering_gain * lateral
         return np.clip(velocity, -cfg.max_speed_m_s, cfg.max_speed_m_s)
 
-    def action(self) -> NDArray[np.float32]:
-        """Teacher `[roll, pitch, yaw, throttle]` sticks for the current simulator state."""
+    def sticks(
+        self,
+        position: NDArray[np.float64],
+        velocity: NDArray[np.float64],
+        quaternion_wb: NDArray[np.float64],
+        tracker: GateProgressTracker,
+    ) -> NDArray[np.float32]:
+        """`[roll, pitch, yaw, throttle]` sticks for a drone state and its course progress."""
         cfg = self.config
-        sim = self.env.ecosystem.sim
-        state = sim.state
-        g = sim.config.gravity_m_s2
-        accel = cfg.velocity_gain * (self._desired_velocity(state.position_w) - state.velocity_w)
-        roll, pitch, yaw = quat_to_euler_xyz(state.quaternion_wb)
+        g = self._gravity
+        accel = cfg.velocity_gain * (self._desired_velocity(position, tracker) - velocity)
+        roll, pitch, yaw = quat_to_euler_xyz(quaternion_wb)
         forward = math.cos(yaw) * accel[0] + math.sin(yaw) * accel[1]
         left = -math.sin(yaw) * accel[0] + math.cos(yaw) * accel[1]
         lim = cfg.max_tilt_rad
         pitch_sp = min(max(forward / g, -lim), lim)
         roll_sp = min(max(-left / g, -lim), lim)
-        yaw_sp = self.env._gate_tracker.active_desired_yaw_rad(state.position_w)
+        yaw_sp = tracker.active_desired_yaw_rad(position)
         yaw_rate = cfg.yaw_gain * math.remainder(yaw_sp - yaw, 2.0 * math.pi)
         yaw_rate = min(max(yaw_rate, -cfg.max_yaw_rate_rad_s), cfg.max_yaw_rate_rad_s)
 
-        hover = 0.5 * (self.env._hover_throttle_action + 1.0)
-        upright = max(0.6, float(quat_to_rotation_matrix(state.quaternion_wb)[2, 2]))
-        throttle = hover * (1.0 + accel[2] / g) / upright
+        upright = max(0.6, float(quat_to_rotation_matrix(quaternion_wb)[2, 2]))
+        throttle = self._hover * (1.0 + accel[2] / g) / upright
         return np.array(
             [
                 self._rate_to_stick(cfg.attitude_gain * (roll_sp - roll), "roll"),
@@ -131,6 +149,21 @@ class GateRaceTeacher:
                 min(max(2.0 * throttle - 1.0, -1.0), 1.0),
             ],
             dtype=np.float32,
+        )
+
+
+class GateRaceTeacher:
+    """`GateRaceAutopilot` flying one `VirtualEcosystemGymEnv`."""
+
+    def __init__(self, env: VirtualEcosystemGymEnv, config: TeacherConfig | None = None) -> None:
+        self.env = env
+        self._autopilot = GateRaceAutopilot(env.ecosystem.sim, env._hover_throttle_action, config)
+
+    def action(self) -> NDArray[np.float32]:
+        """Teacher sticks for the current simulator state."""
+        state = self.env.ecosystem.sim.state
+        return self._autopilot.sticks(
+            state.position_w, state.velocity_w, state.quaternion_wb, self.env._gate_tracker
         )
 
 
@@ -150,6 +183,36 @@ class TeacherLabelWrapper(gym.Wrapper):
         obs, reward, terminated, truncated, info = self.env.step(action)
         info["teacher_action"] = self._teacher.action()
         return obs, float(reward), terminated, truncated, info
+
+
+class TeacherLabelVecEnv(VecEnvWrapper):
+    """`TeacherLabelWrapper` for the batched `WarpGateRaceVecEnv`.
+
+    A finished environment has already been reset, so its label goes into `reset_infos`.
+    """
+
+    def __init__(self, venv: Any) -> None:
+        super().__init__(venv)
+        self.reset_infos = venv.reset_infos
+        self._autopilot = GateRaceAutopilot(venv.reference, venv._hover_throttle_action)
+
+    def _label(self, env: int) -> NDArray[np.float32]:
+        v: Any = self.venv
+        return self._autopilot.sticks(
+            v.position_w[env], v.velocity_w[env], v.quaternion_wb[env], v.tracker(env)
+        )
+
+    def reset(self) -> Any:
+        obs = self.venv.reset()
+        for env, info in enumerate(self.reset_infos):
+            info["teacher_action"] = self._label(env)
+        return obs
+
+    def step_wait(self) -> Any:
+        obs, rewards, dones, infos = self.venv.step_wait()
+        for env, done in enumerate(dones):
+            (self.reset_infos if done else infos)[env]["teacher_action"] = self._label(env)
+        return obs, rewards, dones, infos
 
 
 class _LabelEnvFactory:
@@ -245,6 +308,8 @@ def pretrain_gate_race(
     log_std: float = -2.3,  # stick noise 0.1; at 0.2 the student rarely clears a gate
     seed: int = 42,
     use_subproc: bool = True,
+    backend: SimBackend = "cpu",
+    sim_device: str = "auto",
 ) -> Path:
     """Run DAgger and save a PPO checkpoint plus its `_vecnormalize.pkl`; return its path."""
     root = Path(project_root)
@@ -259,8 +324,22 @@ def pretrain_gate_race(
     if config.task != "gate_race" or config.observation_mode == "telemetry_plus_video":
         raise ValueError("Pretraining supports gate_race with a flat observation vector only.")
 
-    fns = [_LabelEnvFactory(root, config) for _ in range(n_envs)]
-    base = SubprocVecEnv(fns) if use_subproc and n_envs > 1 else DummyVecEnv(fns)
+    if steps_per_round // n_envs < config.max_episode_steps // 2:
+        logger.warning(
+            "%d steps per round are only %d per environment, much less than an episode (%d). "
+            "Use fewer environments or raise --steps-per-round.",
+            steps_per_round, steps_per_round // n_envs, config.max_episode_steps,
+        )  # fmt: skip
+    base: Any
+    if backend == "warp":
+        from air65sim.gpu.race_env import WarpGateRaceVecEnv
+
+        base = TeacherLabelVecEnv(
+            WarpGateRaceVecEnv(n_envs, config, project_root=root, device=sim_device, seed=seed)
+        )
+    else:
+        fns = [_LabelEnvFactory(root, config) for _ in range(n_envs)]
+        base = SubprocVecEnv(fns) if use_subproc and n_envs > 1 else DummyVecEnv(fns)
     gamma = float(hyper.get("gamma", 0.99))
     try:
         venv = VecNormalize(base, norm_obs=True, norm_reward=True, clip_obs=10.0, gamma=gamma)
@@ -384,7 +463,11 @@ def pretrain_gate_race(
         write_config_snapshot(
             out / "configs" / f"{run_id}_snapshot.json",
             seed=seed,
-            configs={"rl": rl_cfg, "ecosystem_env": asdict(config)},
+            configs={
+                "rl": rl_cfg,
+                "ecosystem_env": asdict(config),
+                "simulator": {"backend": backend, "sim_device": sim_device, "n_envs": int(n_envs)},
+            },
         )
     finally:
         base.close()
@@ -395,7 +478,21 @@ def pretrain_gate_race(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Imitate a scripted autopilot before PPO training.")
     parser.add_argument("--project-root", type=Path, default=Path(__file__).resolve().parents[3])
-    parser.add_argument("--n-envs", type=int, default=8)
+    parser.add_argument(
+        "--n-envs", type=int, default=None, help="Default: 8, or 32 with --backend warp."
+    )
+    parser.add_argument(
+        "--backend",
+        choices=("cpu", "warp"),
+        default="cpu",
+        help="Simulator: cpu = one process per environment, warp = one batch on the GPU.",
+    )
+    parser.add_argument(
+        "--sim-device",
+        type=str,
+        default="auto",
+        help="Device of --backend warp: auto (GPU if present), cuda, cuda:N or cpu.",
+    )
     parser.add_argument("--rounds", type=int, default=20)
     parser.add_argument("--steps-per-round", type=int, default=8_000)
     parser.add_argument("--epochs-per-round", type=int, default=10)
@@ -410,7 +507,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     pretrain_gate_race(
         project_root=args.project_root,
-        n_envs=args.n_envs,
+        n_envs=args.n_envs or (32 if args.backend == "warp" else 8),
         rounds=args.rounds,
         steps_per_round=args.steps_per_round,
         epochs_per_round=args.epochs_per_round,
@@ -418,6 +515,8 @@ def main(argv: list[str] | None = None) -> int:
         net_arch=args.net_arch,
         output_dir=args.output_dir,
         seed=args.seed,
+        backend=args.backend,
+        sim_device=args.sim_device,
     )
     return 0
 

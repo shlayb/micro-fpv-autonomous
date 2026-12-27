@@ -125,8 +125,11 @@ class HSVContourGateDetector:
             return GateDetection.empty()
 
         hsv = cv2.cvtColor(rgb_frame, cv2.COLOR_RGB2HSV)
-        mask = cv2.inRange(hsv, self._lo, self._hi)
+        return self.detect_mask(cv2.inRange(hsv, self._lo, self._hi))
 
+    def detect_mask(self, mask: NDArray[np.uint8]) -> GateDetection:
+        """Detect the gate in a binary `(H, W)` gate-color mask, which is modified in place."""
+        h, w = int(mask.shape[0]), int(mask.shape[1])
         if self.config.mask_bottom_corner_ducts:
             y_cut = int(round(h * (1.0 - self.config.duct_mask_bottom_frac)))
             x_cut = int(round(w * self.config.duct_mask_side_frac))
