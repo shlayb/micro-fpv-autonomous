@@ -33,6 +33,20 @@ This checks the physics core against closed-form solutions and all 27 vendor ben
 
 Air temperature, pressure, humidity, wind, and gusts are set under `environment` in `configs/simulation.yaml`. Wind needs the high-fidelity aerodynamics model.
 
+## FPV camera
+
+The virtual camera follows the BETAFPV C03 datasheet in `reference_data/camera_reference_c03.yaml`:
+
+| Datasheet | In the simulator |
+|---|---|
+| 2.1 mm lens, FOV 160° | Fisheye (equidistant), 160° diagonal = 128° × 96° on a 4:3 frame |
+| NTSC, 4:3 | 320 × 240 frames, one NTSC field; 59.94 per second (RL captures one per policy step) |
+| S/N > 50 dB | Pixel noise of 0.8 levels out of 255 |
+| Auto shutter and gain, 0.01 lux minimum | `scene_illuminance_lux`: noise rises below 1 lux (estimated), the image darkens below 0.01 lux |
+
+D-WDR, power draw and the resolution limit of 1200 TVL are recorded but not simulated. Mount
+position and tilt still need measuring on a real drone.
+
 ## Training the gate race
 
 The policy sees only the 240p gate detector and MAVLink telemetry. First it imitates a scripted
@@ -50,8 +64,9 @@ python -m air65sim.rl.train_visual --task gate_race --timesteps 100000 --learnin
 python scripts/run_viewer.py --policy experiments/checkpoints/<checkpoint>.zip
 ```
 
-Results from scratch over 240 evaluation laps per seed, without domain randomization, link
-latency or analog video noise:
+Policies trained before the C03 lens model saw a different image (rectilinear, 125° horizontal)
+and must be retrained. The results below come from that older camera. They are from scratch over
+240 evaluation laps per seed, without domain randomization, link latency or analog video noise:
 
 | Model | Seed 42 landed | Seed 7 landed |
 |---|---|---|

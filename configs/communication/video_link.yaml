@@ -1,9 +1,10 @@
 # Virtual FPV Video Link Configuration (Addendum v0.3, Sections 6, 7 & 18)
-# Baseline software design choices — NOT measured physical 5.8 GHz VTX/C03 specs.
+# Baseline software design choices — NOT measured physical 5.8 GHz VTX specs.
+# Rate and resolution match one NTSC field of the C03 camera (240 active lines, 59.94 fields/s).
 
 video:
   enabled: true
-  capture_rate_hz: 60.0
+  capture_rate_hz: 59.94
   output_resolution: [320, 240]
   color_order: RGB
   stale_timeout_ms: 100.0

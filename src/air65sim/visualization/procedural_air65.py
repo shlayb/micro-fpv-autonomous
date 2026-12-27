@@ -1356,8 +1356,9 @@ def build_procedural_air65(
     cam_pivot.setH(-90.0)
     cam_pivot.setP(cam_tilt_deg)
 
-    cam_body = cam_pivot.attachNewNode(_build_box_geom("c03_body", 0.0080, 0.0056, 0.0080, c_cam_black))
-    cam_body.setPos(0.0, -0.0012, 0.0)
+    # Housing 11 x 15 mm; from its back to the lens tip (+6.8 mm) the camera is 14 mm long
+    cam_body = cam_pivot.attachNewNode(_build_box_geom("c03_body", 0.0110, 0.0064, 0.0150, c_cam_black))
+    cam_body.setPos(0.0, -0.0040, 0.0)
 
     cam_barrel_root = cam_pivot.attachNewNode("c03_barrel_orient")
     cam_barrel_root.setP(-90.0)

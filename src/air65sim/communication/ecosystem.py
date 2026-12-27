@@ -67,7 +67,7 @@ from air65sim.rl.observation_adapter import (
     ObservationMode,
     RLObservationAdapter,
 )
-from air65sim.sensors.camera import FPVCameraConfig
+from air65sim.sensors.camera import NTSC_FIELD_RATE_HZ, FPVCameraConfig
 from air65sim.utils.config import load_vehicle_config
 
 RuntimeMode = Literal[
@@ -103,7 +103,7 @@ class EcosystemConfig:
     )
     rc_failsafe: RCFailsafeConfig = field(default_factory=RCFailsafeConfig)
     # Virtual Video link config (used when video is active)
-    video_capture_rate_hz: float = 60.0
+    video_capture_rate_hz: float = NTSC_FIELD_RATE_HZ
     video_camera: FPVCameraConfig = field(
         default_factory=lambda: FPVCameraConfig(width=96, height=72, color_order="RGB")
     )
@@ -291,6 +291,8 @@ class VirtualFPVEcosystem:
             self.video_link.reset(seed=self.config.video_impairment.seed + link_seed_offset)
             self.video_tx.reset()
             self.video_rx.reset()
+        if self._renderer is not None and self._renderer.fpv_camera is not None:
+            self._renderer.fpv_camera.reset(seed=active_seed + link_seed_offset)
 
         self.telemetry_log.clear()
         self._step_count = 0

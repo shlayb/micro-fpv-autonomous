@@ -72,7 +72,7 @@ class RendererConfig:
     chase_width: int = 320
     chase_height: int = 240
     chase_offset_world_m: tuple[float, float, float] = (-0.28, -0.22, 0.14)
-    fpv_noise_std_u8: float = 0.0
+    fpv_noise_std_u8: float | None = None  # None: from the camera's S/N ratio
     camera_seed: int = 0
 
 

@@ -1100,7 +1100,7 @@ Gunakan sumber berikut sebagai titik awal dan pin versi/commit ketika implementa
 ## 31. Open questions yang tidak memblokir simulator V1
 
 1. GUI toolkit GCS internal: PySide6 dengan Panda3D terpisah/embedded, atau UI Panda3D penuh.
-2. Resolusi dan FOV kamera yang tepat berdasarkan C03 dan konfigurasi mount unit.
+2. Posisi dan sudut mount kamera pada unit fisik. Resolusi dan FOV sudah mengikuti datasheet C03 (`reference_data/camera_reference_c03.yaml`).
 3. Video pipeline target (60 FPS atau nilai lain) setelah karakteristik kamera/receiver fisik diketahui.
 4. RC packet rate profile yang akan dijadikan default eksperimen; harus configurable.
 5. Apakah custom/simulator-only MAVLink debug messages diperlukan untuk position/ground-truth diagnostics. Default: tidak mengirim ground truth ke telemetry flight-controller channel.

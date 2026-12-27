@@ -739,7 +739,7 @@ class EngineeringCockpitHUD:
 
         self._fpv_tag = make_text(
             self._fpv_overlay,
-            "FPV ONBOARD  |  115 deg FOV  |  18 deg TILT",
+            "FPV ONBOARD  |  160 deg FOV  |  18 deg TILT",
             (0.0, 0.88),
             0.026,
             (0.22, 0.74, 0.97, 0.85),

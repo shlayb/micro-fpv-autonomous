@@ -134,6 +134,7 @@ def test_reference_data_yaml_files_parse() -> None:
     for ref_file in (
         "battery_reference.yaml",
         "airframe_reference.yaml",
+        "camera_reference_c03.yaml",
         "controller_reference_champion.yaml",
     ):
         parsed = yaml.safe_load((PROJECT_ROOT / "reference_data" / ref_file).read_text(encoding="utf-8"))

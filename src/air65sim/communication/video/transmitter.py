@@ -5,14 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from air65sim.communication.video.virtual_link import VirtualVideoLink, VirtualVideoPacket
-from air65sim.sensors.camera import CameraFrame
+from air65sim.sensors.camera import NTSC_FIELD_RATE_HZ, CameraFrame
 
 
 @dataclass(frozen=True)
 class VirtualVideoTransmitterConfig:
     """Capture/transmission rate schedule for the onboard virtual VTX."""
 
-    capture_rate_hz: float = 60.0
+    capture_rate_hz: float = NTSC_FIELD_RATE_HZ
 
     def __post_init__(self) -> None:
         if self.capture_rate_hz <= 0.0:

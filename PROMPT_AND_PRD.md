@@ -1399,7 +1399,7 @@ The official sources provide an unusually useful motor bench chart, but not ever
 | ESC command-to-motor mapping | Motor command model | DShot/command and RPM/current logging | Open |
 | IMU specific gyro revision | Sensor response/noise | Inspect board / firmware CLI | Unit-dependent |
 | IMU noise/bias/latency | Sensor realism | Static and dynamic IMU logging | Open |
-| Camera mount pose/FOV | FPV observation realism | Measure camera angle/FOV | Open |
+| Camera mount pose/tilt | FPV observation realism | Measure camera position and angle (FOV: 160° diagonal per the C03 datasheet) | Open |
 | Airframe drag coefficients | Translational dynamics | Flight log/system identification | Open |
 | Duct and propwash effects | Whoop-specific aerodynamics | Installed thrust test / CFD / system ID | Open |
 | Gyro ODR per gyro revision (ICM42688P/ICM42622/BMI270/LSM6DSK320X) | Determines actual controller/PID loop frequency; v0.2 uses an **assumed** 8 kHz ODR for ICM42688P, giving a derived 4 kHz PID loop from `pid_process_denom=2` | Read CLI `gyro_use_32khz` + ODR config per gyro variant, or log actual sample timing from hardware | Open — current 4 kHz controller-rate figure is `derived+assumed`, not confirmed |

@@ -51,7 +51,7 @@ from air65sim.rl.action import build_action_space, sanitize_action
 from air65sim.rl.domain_randomization import DomainRandomizationConfig, DomainRandomizer
 from air65sim.rl.observation_adapter import ObservationMode
 from air65sim.rl.reward import HoverRewardCalculator, HoverRewardConfig
-from air65sim.sensors.camera import FPVCameraConfig
+from air65sim.sensors.camera import C03_HFOV_DEG, C03_SNR_DB, FPVCameraConfig, LensProjection
 
 EcosystemRLMode = Literal["gate_detector_240p", "telemetry_plus_video", "telemetry_only"]
 EcosystemTaskMode = Literal["gate_race", "hover"]
@@ -261,10 +261,15 @@ class VirtualEcosystemEnvConfig:
     high_fidelity_physics: bool = True
     policy_rate_hz: float = 20.0
     rc_update_rate_hz: float = 100.0
-    # FPV camera & rolling frame stack (240p = 320x240 RGB, 125 deg HFOV matching BETAFPV C03)
+    # FPV camera & rolling frame stack (240p = 320x240 RGB = one NTSC field of the BETAFPV C03).
+    # Policies trained before the C03 datasheet model saw camera_projection="rectilinear",
+    # hfov_deg=125.0, camera_snr_db=None.
     image_width: int = 320
     image_height: int = 240
-    hfov_deg: float = 125.0
+    hfov_deg: float = C03_HFOV_DEG
+    camera_projection: LensProjection = "fisheye_equidistant"
+    camera_snr_db: float | None = C03_SNR_DB
+    scene_illuminance_lux: float = 300.0  # below ~1 lux the camera's auto gain adds noise
     camera_tilt_deg: float = 15.0
     frame_stack: int = 3
     # gate_detector_240p only: observation = the last N 34-D vectors, newest first. One vector
@@ -431,6 +436,9 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
                 width=cfg.image_width,
                 height=cfg.image_height,
                 hfov_deg=cfg.hfov_deg,
+                projection=cfg.camera_projection,
+                snr_db=cfg.camera_snr_db,
+                scene_illuminance_lux=cfg.scene_illuminance_lux,
                 tilt_deg=cfg.camera_tilt_deg,
                 color_order="RGB",
             ),

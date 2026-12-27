@@ -426,7 +426,10 @@ camera:
     status: "unknown"
     notes: "Measure physical camera uptilt angle (PRD Section 39)."
   fov_deg:
-    value: null
+    value: 160.0
     unit: "deg"
-    status: "unknown"
-    notes: "Confirm C03 FOV (PRD Section 39)."
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+    notes: "Diagonal; 128 deg horizontal x 96 deg vertical on a 4:3 frame. Full datasheet: reference_data/camera_reference_c03.yaml."

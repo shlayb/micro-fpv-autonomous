@@ -15,4 +15,5 @@ This directory stores **verbatim transcribed manufacturer datasets and hardware 
 - `sources.yaml` — Master registry of official hardware URLs, CLI attachments, community mirror warnings, and software reference links with access dates.
 - `airframe_reference.yaml` — Air65 Champion Frame, Air65 II Frame, Matrix 1S 5IN1 II FC/ESC, and stock propeller metadata.
 - `battery_reference.yaml` — BETAFPV LAVA II 1S 320 mAh 95C LiHV vendor specs and explicit modeling gaps.
+- `camera_reference_c03.yaml` — BETAFPV C03 FPV camera datasheet and the camera parameters still to be measured.
 - `controller_reference_champion.yaml` — Published Betaflight CLI parameters for Air65 II Champion (separate from Python controller tuned gains), plus the unverified community mirror note for `pid_process_denom`.

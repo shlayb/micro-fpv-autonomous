@@ -18,6 +18,15 @@ hardware_sources:
       - "Wheelbase (65 mm), motors, stock propellers, frames, FC, RX, C03 camera, VTX, BT2.0"
       - "Champion advertised TWR 6.3:1"
 
+  c03_camera_product_page:
+    name: "BETAFPV C03 FPV Camera Product Page"
+    url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    source_type: "official_vendor_product_page"
+    status: "vendor_spec"
+    retrieved_at: "2026-12-27"
+    covers:
+      - "Image sensor, lens and FOV, NTSC output, S/N, minimum illumination, power, dimensions, mass"
+
   motors_0702_2026_product_page:
     name: "BETAFPV 0702 Brushless Motors (2026) Product Page"
     url: "https://betafpv.com/products/0702-brushless-motors-2026"

@@ -11,7 +11,7 @@ Supports live playback of trained Stable-Baselines3 PPO policies via `--policy`:
   python scripts/run_viewer.py --policy experiments/checkpoints/ppo_rate_control_champion_seed42.zip
 
 Controls:
-  [C]          Cycle camera: CHASE -> FPV_ONBOARD (115 deg + Horizon) -> GROUND_SPOTTER
+  [C]          Cycle camera: CHASE -> FPV_ONBOARD (C03 160 deg fisheye + horizon) -> GROUND_SPOTTER
   [Space]      Cycle Pilot: RL-POLICY (if loaded) / AUTO-DEMO <-> MANUAL Keyboard Control
   [W / S]      Manual Throttle Up / Down
   [A / D]      Manual Yaw Left / Right
@@ -706,23 +706,36 @@ def launch_viewer(
                 ring_np.hide(BitMask32.bit(1))
                 self._target_ring_np = ring_np
 
-            # FPV camera mount aligned to FLU +X forward, 18 deg uptilt
-            self.fpv_mount = self.rig.root_np.attachNewNode("fpv_camera_mount")
-            self.fpv_mount.setPos(0.020, 0.0, 0.010)
-            self.fpv_mount.setHpr(-90.0, 18.0, 0.0)
+            # FPV_ONBOARD view: the C03 picture (4:3 fisheye) over the whole window, 18 deg uptilt
+            from air65sim.sensors.camera import FPVCameraConfig, VirtualFPVCamera
+            from air65sim.visualization.fpv_camera import Panda3DFPVCamera
+
+            self._onboard_cam = Panda3DFPVCamera(
+                graphics_engine=self.graphicsEngine,
+                graphics_pipe=self.pipe,
+                drone_root_np=self.rig.root_np,
+                config=FPVCameraConfig(width=max(4, height * 4 // 3), height=height, tilt_deg=18.0),
+                name="onboard_fpv",
+            )
+            self._onboard_view = self.aspect2d.attachNewNode("onboard_fpv_view")
+            self._onboard_view.setBin("background", 0)
+            for card_name, half_width in (("bars", 10.0), ("picture", 4.0 / 3.0)):
+                cm = CardMaker(f"onboard_fpv_{card_name}")
+                cm.setFrame(-half_width, half_width, -1.0, 1.0)
+                card = self._onboard_view.attachNewNode(cm.generate())
+                if card_name == "bars":
+                    card.setColor(0.0, 0.0, 0.0, 1.0)
+                else:
+                    card.setTexture(self._onboard_cam.texture)
 
             # Live offscreen FPV camera + Picture-in-Picture HUD preview for Jalur-2 visual/detector policies
             self._rl_fpv_backend: Any = None
             self._rl_fpv_sensor: Any = None
             self._pip_overlay_tex: Any = None
             if self.rl_driver is not None and self.rl_driver.uses_fpv_camera:
-                from air65sim.sensors.camera import FPVCameraConfig, VirtualFPVCamera
-                from air65sim.visualization.fpv_camera import Panda3DFPVCamera
-
                 cam_cfg = FPVCameraConfig(
                     width=self.rl_driver.img_w,
                     height=self.rl_driver.img_h,
-                    hfov_deg=125.0,
                     tilt_deg=15.0,
                     color_order="RGB",
                 )
@@ -734,10 +747,8 @@ def launch_viewer(
                     name="rl_eye_fpv",
                 )
                 # Ensure AI FPV camera never sees human debug overlays (e.g. target hover ring)
-                self._rl_fpv_backend.camera_np.node().setCameraMask(BitMask32.bit(1))
-                self._rl_fpv_sensor = VirtualFPVCamera(
-                    self._rl_fpv_backend, noise_std_u8=0.0, seed=seed
-                )
+                self._rl_fpv_backend.set_camera_mask(BitMask32.bit(1))
+                self._rl_fpv_sensor = VirtualFPVCamera(self._rl_fpv_backend, seed=seed)
                 if self.rl_driver.policy_kind == "gate_detector_240p":
                     # Writable RGB texture displaying live green gate polygon & corner markers!
                     tex = Texture("ai_fpv_pip_overlay")
@@ -749,7 +760,7 @@ def launch_viewer(
                     )
                     self._pip_overlay_tex = tex
                 else:
-                    tex = self._rl_fpv_backend._texture
+                    tex = self._rl_fpv_backend.texture
                 filt = SamplerState.FT_linear if self.rl_driver.img_w >= 160 else SamplerState.FT_nearest
                 tex.setMagfilter(filt)
                 tex.setMinfilter(filt)
@@ -856,14 +867,12 @@ def launch_viewer(
         def _apply_camera_mode(self) -> None:
             mode = self.camera_modes[self.cam_mode_idx]
             self.hud.set_camera_mode(mode)
-            if mode == "FPV_ONBOARD":
-                self.camera.reparentTo(self.fpv_mount)
-                self.camera.setPos(0.0, 0.0, 0.0)
-                self.camera.setHpr(0.0, 0.0, 0.0)
-                self.camLens.setFov(115.0)
-                self.camLens.setNearFar(0.015, 100.0)
+            onboard = mode == "FPV_ONBOARD"
+            self._onboard_cam.set_active(onboard)
+            if onboard:
+                self._onboard_view.show()
             else:
-                self.camera.reparentTo(self.render)
+                self._onboard_view.hide()
                 self.camLens.setFov(62.0)
                 self.camLens.setNearFar(0.02, 100.0)
 

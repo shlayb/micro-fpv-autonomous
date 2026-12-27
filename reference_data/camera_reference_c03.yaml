@@ -1,0 +1,171 @@
+# BETAFPV C03 FPV Micro Camera Reference
+# FPVCameraConfig in src/air65sim/sensors/camera.py uses these values; tests/test_camera_c03.py
+# fails if the two disagree.
+# Transcribed from the datasheet text the project owner supplied. It matches the vendor page as
+# indexed by web search on 2026-12-27; the page itself could not be opened from that machine.
+
+camera_id: "c03"
+model_name: "BETAFPV C03 FPV Micro Camera"
+source_id: "c03_camera_product_page"
+source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+retrieved_at: "2026-12-27"
+
+specifications:
+  image_sensor:
+    value: "1/3 inch CMOS"
+    unit: "categorical"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+  horizontal_resolution_tvl:
+    value: 1200
+    unit: "tv_lines"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+    notes: "Sensor limit. The video link is limited to NTSC, and the simulator renders one 240-line field."
+  signal_system:
+    value: "NTSC"
+    unit: "categorical"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+    notes: "59.94 interlaced fields/s."
+  aspect_ratio:
+    value: "4:3"
+    unit: "categorical"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+  lens_focal_length_mm:
+    value: 2.1
+    unit: "mm"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+  lens_mount:
+    value: "M7"
+    unit: "categorical"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+  fov_diagonal_deg:
+    value: 160.0
+    unit: "deg"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+    notes: "The page does not name the axis. Read as diagonal: an equidistant 2.1 mm lens on a 4.8 x 3.6 mm sensor gives 164 deg diagonal, 131 horizontal, 98 vertical."
+  snr_db:
+    value: 50.0
+    unit: "dB"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+    notes: "Listed as '>50 dB'; the simulator uses 50 dB, the noisiest value it allows."
+  electronic_shutter:
+    value: "auto"
+    unit: "categorical"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+  auto_gain_control:
+    value: "auto"
+    unit: "categorical"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+  min_illumination_lux:
+    value: 0.01
+    unit: "lux"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+    notes: "At F1.2."
+  wide_dynamic_range:
+    value: "Global D-WDR, auto"
+    unit: "categorical"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+    notes: "Not simulated: the renderer's 8-bit image has no clipped highlights or crushed shadows to recover."
+  day_night:
+    value: "color"
+    unit: "categorical"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+  supply_voltage_v:
+    value: [3.0, 5.5]
+    unit: "V"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+  supply_current_at_5v_ma:
+    value: 100.0
+    unit: "mA"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+  supply_current_at_3v3_ma:
+    value: 120.0
+    unit: "mA"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+  housing_material:
+    value: "ABS"
+    unit: "categorical"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+  dimensions_mm:
+    value: [11.0, 15.0, 14.0]
+    unit: "mm"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+    notes: "The axes are not named; the 3D model reads them as width, height, length."
+  mass_g:
+    value: 1.45
+    unit: "g"
+    status: "vendor_spec"
+    source_name: "BETAFPV C03 FPV Camera Product Page"
+    source_url: "https://betafpv.com/products/c03-fpv-micro-camera"
+    retrieved_at: "2026-12-27"
+    notes: "Already part of the 16.6 g aircraft mass; do not add it to the AUW."
+
+unmeasured_modeling_parameters:
+  agc_onset_lux:
+    value: 1.0
+    unit: "lux"
+    status: "estimated"
+    notes: "Light level where the auto shutter reaches its longest exposure and the auto gain takes over. Film a grey card while dimming the light to measure it."
+  mount_position_body_m:
+    value: null
+    unit: "m"
+    status: "unknown"
+    notes: "Measure the camera mount offset in the FLU body frame (PRD Section 39)."
+  tilt_deg:
+    value: null
+    unit: "deg"
+    status: "unknown"
+    notes: "Measure the camera uptilt angle (PRD Section 39)."
