@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
@@ -111,6 +111,29 @@ class FPVCameraConfig:
     @property
     def diagonal_fov_deg(self) -> float:
         return self._fov_across_deg(math.hypot(self.width, self.height))
+
+    def rays_from_pixels(self, xy: NDArray[np.floating[Any]]) -> NDArray[np.float64]:
+        """Unit view directions `(right, forward, up)` for image points `(x, y)`, y down."""
+        x = xy[..., 0] - 0.5 * self.width
+        y = 0.5 * self.height - xy[..., 1]
+        r = np.hypot(x, y) / self.focal_length_px
+        angle = r if self.projection == "fisheye_equidistant" else np.arctan(r)
+        scale = np.sinc(angle / math.pi) * (angle / np.where(r > 0.0, r, 1.0))
+        scale = np.where(r > 0.0, scale, 1.0) / self.focal_length_px
+        return np.stack([x * scale, np.cos(angle), y * scale], axis=-1)
+
+    def pixels_from_rays(self, rays: NDArray[np.floating[Any]]) -> NDArray[np.float64]:
+        """Image points `(x, y)` of `(right, forward, up)` directions; may lie off the frame."""
+        off_axis = np.hypot(rays[..., 0], rays[..., 2])
+        if self.projection == "fisheye_equidistant":
+            r = np.arctan2(off_axis, rays[..., 1])
+        else:  # nothing beside or behind a rectilinear lens has an image point
+            r = np.where(rays[..., 1] > 0.0, off_axis / np.maximum(rays[..., 1], 1e-9), np.inf)
+        scale = self.focal_length_px * r / np.maximum(off_axis, 1e-12)
+        return np.stack(
+            [0.5 * self.width + rays[..., 0] * scale, 0.5 * self.height - rays[..., 2] * scale],
+            axis=-1,
+        )
 
     @property
     def agc_gain(self) -> float:

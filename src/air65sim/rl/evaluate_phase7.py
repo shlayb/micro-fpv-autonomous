@@ -1,7 +1,7 @@
 """Phase 7 Deterministic Gate-Navigation Evaluator & Annotated FPV Video Recorder.
 
 Implements `PROMPT_AND_PRD.md` (v0.2-draft), Section 20.5 & Milestone M7:
-- Auto-detects Stage 2 (`Box(28)`, privileged scaffold) and Stage 3 (`Box(34)` 240p gate
+- Auto-detects Stage 2 (`Box(28)`, privileged scaffold) and Stage 3 (`Box(50)` 240p gate
   detector, `Dict` raw-pixel CNN, `Box(16)` MAVLink-only; strictly zero ground truth).
 - Evaluates deterministically across fixed seeds (nominal or under provenance-audited
   `DomainRandomizationConfig`).

@@ -608,7 +608,7 @@ def train_visual_ppo(
         else None
     )
 
-    # For raw-pixel Dict obs, normalize rewards only; for 34-D detector / 16-D telemetry, normalize obs & rewards
+    # For raw-pixel Dict obs, normalize rewards only; for 50-D detector / 16-D telemetry, normalize obs & rewards
     if (not is_raw_pixel_cnn) and resume_vn_path is not None and resume_vn_path.is_file():
         vec_env: Any = VecNormalize.load(str(resume_vn_path), base_vec_env)
         vec_env.training = True
@@ -631,7 +631,7 @@ def train_visual_ppo(
     best_ckpt_path: Path | None = None
     best_vn_path: Path | None = None
 
-    # For raw-pixel CNN use GPU automatically; for tiny 34-D / 16-D MLP default auto -> cpu (faster & warning-free)
+    # For raw-pixel CNN use GPU automatically; for tiny 50-D / 16-D MLP default auto -> cpu (faster & warning-free)
     resolved_device = (
         ("auto" if is_raw_pixel_cnn else "cpu")
         if device == "auto"
@@ -898,7 +898,7 @@ def main(argv: list[str] | None = None) -> int:
         "--obs-history",
         type=int,
         default=None,
-        help="Gate-detector input: number of recent 34-D vectors the policy sees "
+        help="Gate-detector input: number of recent 50-D vectors the policy sees "
         "(default: same as the --resume checkpoint, else 1).",
     )
     parser.add_argument("--device", type=str, default="auto")

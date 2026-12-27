@@ -47,9 +47,25 @@ The virtual camera follows the BETAFPV C03 datasheet in `reference_data/camera_r
 D-WDR, power draw and the resolution limit of 1200 TVL are recorded but not simulated. Mount
 position and tilt still need measuring on a real drone.
 
+## Gate detector
+
+The detector reports a gate as 8 points: the corners of its outer square (1.2 m) and of its inner
+square (0.8 m), each with a flag that says whether the corner was really seen. It fits a gate of
+that size to the straight blue edges in the picture, so three edges are enough to place all 8
+points, even those off the frame or behind the ducts. If too little of the gate shows, it reports
+only a box around the blue patch, with a confidence below 50%.
+
+On 161 frames from new autopilot flights it found the centre of the next gate within 15 pixels in
+87% of the frames where that centre is in view. The earlier 4-corner detector managed 28%.
+
+- After changing the lens, tilt or mount, trace the ducts again in
+  `HSVGateDetectorConfig.drone_outline`.
+- For real footage, train a YOLO pose model with 8 keypoints in the order of `GATE_POINT_NAMES` and
+  pass it with `--yolo-weights`.
+
 ## Training the gate race
 
-The policy sees only the 240p gate detector and MAVLink telemetry. First it imitates a scripted
+The policy sees only the 240p gate detector and MAVLink telemetry (50 numbers per frame). First it imitates a scripted
 autopilot; PPO can then fine-tune the result:
 
 ```bash
@@ -64,8 +80,8 @@ python -m air65sim.rl.train_visual --task gate_race --timesteps 100000 --learnin
 python scripts/run_viewer.py --policy experiments/checkpoints/<checkpoint>.zip
 ```
 
-Policies trained before the C03 lens model saw a different image (rectilinear, 125° horizontal)
-and must be retrained. The results below come from that older camera. They are from scratch over
+Policies trained before the C03 lens model and the 8-point detector do not fit the current input
+and must be retrained. The results below come from that older setup. They are from scratch over
 240 evaluation laps per seed, without domain randomization, link latency or analog video noise:
 
 | Model | Seed 42 landed | Seed 7 landed |

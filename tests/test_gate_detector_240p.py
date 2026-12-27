@@ -5,7 +5,7 @@ Verifies:
    FPV frames on both ground (z=0) and airborne hover (z=0.90), ignores blue whoop ducts,
    and produces monotone vertical `cy_norm` response to altitude.
 2. `VirtualEcosystemGymEnv(observation_mode="gate_detector_240p")` passes SB3 `check_env`,
-   exposes strictly 34-D `[18 visual detection + 16 MAVLink]` observations (zero ground truth),
+   exposes strictly 50-D `[34 visual detection + 16 MAVLink]` observations (zero ground truth),
    and reproduces deterministic trajectories.
 3. `train_visual_ppo(observation_mode="gate_detector_240p")` runs end-to-end with
    `SubprocVecEnv`, `VecNormalize`, `_live_latest.zip`, and `--resume`.
@@ -93,11 +93,11 @@ def test_gate_detector_240p_env_check_env_and_zero_ground_truth() -> None:
     try:
         check_env(env, warn=True)
         obs, _ = env.reset(seed=42)
-        assert obs.shape == (34,)
+        assert obs.shape == (50,)
         obs2, rew, _term, _trunc, info = env.step(
             np.array([0.0, 0.0, 0.0, -0.35], dtype=np.float32)
         )
-        assert obs2.shape == (34,)
+        assert obs2.shape == (50,)
         assert info["gate_visible"] == 1.0
         assert sum(info["reward_components"].values()) == pytest.approx(rew, abs=1e-9)
     finally:
@@ -132,4 +132,4 @@ def test_gate_detector_240p_ppo_smoke_train_and_live_checkpoint(tmp_path: Path) 
     assert (tmp_path / "exp" / "checkpoints" / "_live_latest_vecnormalize.pkl").is_file()
 
     model = PPO.load(str(res.checkpoint_path), device="cpu")
-    assert model.observation_space.shape == (34,)
+    assert model.observation_space.shape == (50,)

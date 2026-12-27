@@ -31,6 +31,8 @@ from air65sim.communication.ecosystem import EcosystemConfig, VirtualFPVEcosyste
 from air65sim.communication.video import AnalogFPVEffectsConfig
 from air65sim.core.state import RigidBodyState
 from air65sim.perception.gate_detector import (
+    GATE_POINT_LIMIT,
+    GATE_POINT_NAMES,
     GateDetection,
     GateDetector,
     HSVContourGateDetector,
@@ -67,33 +69,29 @@ DETECTION_FEATURE_NAMES: tuple[str, ...] = (
     "gate_dcy_rate",
     "gate_dw_rate",
     "gate_dh_rate",
-    "corner_tl_x",
-    "corner_tl_y",
-    "corner_tr_x",
-    "corner_tr_y",
-    "corner_br_x",
-    "corner_br_y",
-    "corner_bl_x",
-    "corner_bl_y",
+    *(f"{point}_{axis}" for point in GATE_POINT_NAMES for axis in ("x", "y")),
+    *(f"{point}_seen" for point in GATE_POINT_NAMES),
 )
 
 _DET_LOW = np.array(
     [
-        0.0, 0.0,          # visible, confidence
-        -1.0, -1.0,        # cx, cy
-        0.0, 0.0,          # width, height
-        -3.0, -3.0, -3.0, -3.0,  # visual frame-to-frame rates
-        -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0,  # 4 corners
+        0.0, 0.0,                                # visible, confidence
+        -GATE_POINT_LIMIT, -GATE_POINT_LIMIT,    # cx, cy
+        0.0, 0.0,                                # width, height
+        -3.0, -3.0, -3.0, -3.0,                  # visual frame-to-frame rates
+        *[-GATE_POINT_LIMIT] * 16,               # outer and inner square, 8 points
+        *[0.0] * 8,                              # point really seen, or worked out
     ],
     dtype=np.float32,
 )
 _DET_HIGH = np.array(
     [
         1.0, 1.0,
-        1.0, 1.0,
-        1.0, 1.0,
+        GATE_POINT_LIMIT, GATE_POINT_LIMIT,
+        GATE_POINT_LIMIT, GATE_POINT_LIMIT,
         3.0, 3.0, 3.0, 3.0,
-        1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+        *[GATE_POINT_LIMIT] * 16,
+        *[1.0] * 8,
     ],
     dtype=np.float32,
 )
@@ -103,7 +101,7 @@ def encode_gate_detection_vector(
     det: GateDetection,
     prev_det: GateDetection | None = None,
 ) -> NDArray[np.float32]:
-    """Encode 240p `GateDetection` + frame-to-frame visual rates into an 18-D float32 vector."""
+    """Encode 240p `GateDetection` + frame-to-frame visual rates into a 34-D float32 vector."""
     if not det.visible:
         return np.zeros(len(DETECTION_FEATURE_NAMES), dtype=np.float32)
 
@@ -127,7 +125,8 @@ def encode_gate_detection_vector(
             dcy,
             dw,
             dh,
-            *det.corners_norm,
+            *(value for point in det.points_norm for value in point),
+            *det.points_seen,
         ],
         dtype=np.float32,
     )
@@ -175,14 +174,22 @@ _TELEM_HIGH = np.array(
 
 
 GATE_DETECTOR_OBS_DIM = len(DETECTION_FEATURE_NAMES) + len(TELEMETRY_FEATURE_NAMES)
+_FOUR_CORNER_OBS_DIM = 34  # the detector's old layout, before it reported both squares
 
 
 def gate_detector_obs_history(observation_space: Any) -> int | None:
-    """Number of stacked 34-D vectors in a gate-detector policy's input (None: other policy)."""
+    """Number of stacked 50-D vectors in a gate-detector policy's input (None: other policy)."""
     if not isinstance(observation_space, spaces.Box) or len(observation_space.shape) != 1:
         return None
     count, rest = divmod(observation_space.shape[0], GATE_DETECTOR_OBS_DIM)
-    return count if count >= 1 and rest == 0 else None
+    if count >= 1 and rest == 0:
+        return count
+    if observation_space.shape[0] % _FOUR_CORNER_OBS_DIM == 0:
+        raise ValueError(
+            f"This policy takes {observation_space.shape[0]} inputs from the old 4-corner gate "
+            "detector. The detector now reports 8 points; train the policy again."
+        )
+    return None
 
 
 def stack_obs_history(
@@ -272,7 +279,7 @@ class VirtualEcosystemEnvConfig:
     scene_illuminance_lux: float = 300.0  # below ~1 lux the camera's auto gain adds noise
     camera_tilt_deg: float = 15.0
     frame_stack: int = 3
-    # gate_detector_240p only: observation = the last N 34-D vectors, newest first. One vector
+    # gate_detector_240p only: observation = the last N 50-D vectors, newest first. One vector
     # holds no speed or height; a short history lets the policy infer them, as a pilot does.
     obs_history: int = 1
     # Optional realistic analog FPV image effects & link latency
@@ -481,7 +488,7 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
             if cfg.yolo_weights_path is not None:
                 self._gate_detector = YOLOGateDetector(cfg.yolo_weights_path)
             else:
-                self._gate_detector = HSVContourGateDetector()
+                self._gate_detector = HSVContourGateDetector(camera=eco_cfg.video_camera)
         self._prev_detection: GateDetection | None = None
         self._last_detection: GateDetection = GateDetection.empty()
 
@@ -492,7 +499,7 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
             dtype=np.float32,
         )
         if use_gate_detector:
-            # Opsi B: 18-D 240p Gate Detection features + 16-D MAVLink 20 Hz telemetry = 34-D float32
+            # Opsi B: 34-D 240p Gate Detection features + 16-D MAVLink 20 Hz telemetry = 50-D float32
             self.observation_space: spaces.Space[Any] = spaces.Box(
                 low=np.tile(np.concatenate([_DET_LOW, _TELEM_LOW]), cfg.obs_history),
                 high=np.tile(np.concatenate([_DET_HIGH, _TELEM_HIGH]), cfg.obs_history),

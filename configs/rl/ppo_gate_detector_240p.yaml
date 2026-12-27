@@ -1,5 +1,5 @@
 # Opsi B: 240p Gate Perception -> PPO RL Control (Addendum v0.3 + Real-Hardware Architecture)
-# Observation strictly from 240p (320x240) GateDetector output (18-D) + parsed MAVLink ATTITUDE (16-D).
+# Observation strictly from 240p (320x240) GateDetector output (34-D: 8 gate points) + parsed MAVLink ATTITUDE (16-D).
 # Zero ground-truth position, altitude, or velocity in policy observations.
 
 experiment_name: "ppo_gate_detector_240p_champion"

@@ -1,6 +1,8 @@
 """FPV 240p perception & gate detection modules (Opsi B: Vision Detector -> RL Control)."""
 
 from air65sim.perception.gate_detector import (
+    GATE_POINT_LIMIT,
+    GATE_POINT_NAMES,
     GateDetection,
     GateDetector,
     HSVContourGateDetector,
@@ -10,6 +12,8 @@ from air65sim.perception.gate_detector import (
 )
 
 __all__ = [
+    "GATE_POINT_LIMIT",
+    "GATE_POINT_NAMES",
     "GateDetection",
     "GateDetector",
     "HSVContourGateDetector",

@@ -15,7 +15,11 @@ from air65sim.rl.train_visual import (
     pin_observation_statistics,
     train_visual_ppo,
 )
-from air65sim.rl.visual_env import VirtualEcosystemEnvConfig, VirtualEcosystemGymEnv
+from air65sim.rl.visual_env import (
+    GATE_DETECTOR_OBS_DIM,
+    VirtualEcosystemEnvConfig,
+    VirtualEcosystemGymEnv,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CONFIG = VirtualEcosystemEnvConfig(observation_mode="telemetry_only", max_episode_steps=240)
@@ -129,4 +133,6 @@ def test_resuming_keeps_the_checkpoint_observation_history(tmp_path: Path) -> No
     }
     first = train_visual_ppo(**common, obs_history=4)
     resumed = train_visual_ppo(**common, resume_checkpoint=first.checkpoint_path)
-    assert PPO.load(str(resumed.checkpoint_path), device="cpu").observation_space.shape == (4 * 34,)
+    assert PPO.load(str(resumed.checkpoint_path), device="cpu").observation_space.shape == (
+        4 * GATE_DETECTOR_OBS_DIM,
+    )
