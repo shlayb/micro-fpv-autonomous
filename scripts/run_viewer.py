@@ -573,6 +573,8 @@ def launch_viewer(
     screenshot_path: Path | None = None,
     offscreen: bool = False,
     airframe: AirframeModel = "cad",
+    fpv_hfov_deg: float = 125.0,
+    camera_tilt_override_deg: float | None = None,
 ) -> int:
     """Launch the interactive Panda3D Engineering Cockpit window."""
     ckpt_watch_dir = _PROJECT_ROOT / "experiments" / "checkpoints"
@@ -729,10 +731,12 @@ def launch_viewer(
             # FPV camera mount aligned to FLU +X forward, at the modeled lens if there is one
             self.fpv_mount = self.rig.root_np.attachNewNode("fpv_camera_mount")
             self.fpv_mount.setPos(*(self.rig.camera_position_m or (0.020, 0.0, 0.010)))
-            fpv_tilt_deg = self.rig.camera_tilt_deg
-            if fpv_tilt_deg is None:
-                fpv_tilt_deg = 18.0
-            self.fpv_mount.setHpr(-90.0, fpv_tilt_deg, 0.0)
+            mount_tilt_deg = camera_tilt_override_deg
+            if mount_tilt_deg is None:
+                mount_tilt_deg = self.rig.camera_tilt_deg
+            if mount_tilt_deg is None:
+                mount_tilt_deg = 18.0
+            self.fpv_mount.setHpr(-90.0, mount_tilt_deg, 0.0)
 
             # Live offscreen FPV camera + Picture-in-Picture HUD preview for Jalur-2 visual/detector policies
             self._rl_fpv_backend: Any = None
@@ -745,8 +749,8 @@ def launch_viewer(
                 cam_cfg = FPVCameraConfig(
                     width=self.rl_driver.img_w,
                     height=self.rl_driver.img_h,
-                    hfov_deg=125.0,
-                    tilt_deg=15.0,
+                    hfov_deg=fpv_hfov_deg,
+                    tilt_deg=(camera_tilt_override_deg if camera_tilt_override_deg is not None else 15.0),
                     color_order="RGB",
                 )
                 self._rl_fpv_backend = Panda3DFPVCamera(
@@ -1454,7 +1458,36 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-frames", type=int, default=None)
     parser.add_argument("--screenshot", type=Path, default=None)
     parser.add_argument("--offscreen", action="store_true")
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help=(
+            "Training YAML, e.g. configs/rl/racing_pretrain.yaml. Sets the vehicle and the FPV camera "
+            "tilt/FOV to the values used in training, so the policy sees the same view it was trained on."
+        ),
+    )
     args = parser.parse_args(argv)
+
+    fpv_hfov_deg = 125.0
+    camera_tilt_override_deg: float | None = None
+    if args.config is not None:
+        import yaml
+
+        cfg_path = args.config if args.config.is_absolute() else _PROJECT_ROOT / args.config
+        cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        vehicle_cfg_rel = cfg.get("vehicle_config")
+        if vehicle_cfg_rel:
+            args.vehicle = Path(vehicle_cfg_rel).stem
+        env_over = cfg.get("env_overrides") or {}
+        fpv_hfov_deg = float(env_over.get("hfov_deg", fpv_hfov_deg))
+        if "camera_tilt_deg" in env_over:
+            camera_tilt_override_deg = float(env_over["camera_tilt_deg"])
+        print(
+            f"[config] {cfg_path.name}: vehicle={args.vehicle} "
+            f"hfov={fpv_hfov_deg} tilt={camera_tilt_override_deg}"
+        )
+
     return launch_viewer(
         vehicle=args.vehicle,
         width=args.width,
@@ -1473,6 +1506,8 @@ def main(argv: list[str] | None = None) -> int:
         screenshot_path=args.screenshot,
         offscreen=args.offscreen,
         airframe=args.airframe,
+        fpv_hfov_deg=fpv_hfov_deg,
+        camera_tilt_override_deg=camera_tilt_override_deg,
     )
 
 
