@@ -152,6 +152,7 @@ class _RLPolicyDriver:
             gate_detector_obs_history,
             stack_obs_history,
         )
+        from air65sim.perception.state_observer import STATE_OBS_DIM
 
         self.checkpoint_path = checkpoint_path
         self.model = PPO.load(str(checkpoint_path), device="cpu")
@@ -187,6 +188,15 @@ class _RLPolicyDriver:
             self.target_yaw_rad = math.pi / 2.0
             self.policy_dt_s = 0.05
             self.hud_label = "GATE-DET 240P"
+        elif isinstance(obs_space, spaces.Box) and obs_space.shape == (STATE_OBS_DIM,):
+            self.policy_kind = "state_estimate"
+            self.frame_stack = 1
+            self.img_h = 240
+            self.img_w = 320
+            self.target_pos = np.array([0.0, 0.0, 0.90], dtype=np.float64)
+            self.target_yaw_rad = math.pi / 2.0
+            self.policy_dt_s = 0.05
+            self.hud_label = "KALMAN 240P"
         elif isinstance(obs_space, spaces.Box) and obs_space.shape == (telem_dim,):
             self.policy_kind = "telemetry_only"
             self.frame_stack = 1
@@ -215,6 +225,11 @@ class _RLPolicyDriver:
                 self.gate_detector = YOLOGateDetector(yolo_weights_path)
             else:
                 self.gate_detector = HSVContourGateDetector()
+        #: Kalman filter of a state_estimate policy, see `attach_state_filter`.
+        self._state_observer: Any = None
+        self._start_xy = np.zeros(2)
+        if self.policy_kind == "state_estimate":
+            self.gate_detector = HSVContourGateDetector()
 
         self.obs_builder = Stage1HoverObservationBuilder()
 
@@ -244,7 +259,7 @@ class _RLPolicyDriver:
         self.video_tx: Any = None
         self.video_rx: Any = None
         self.obs_adapter: Any = None
-        if self.policy_kind in ("gate_detector_240p", "visual_ecosystem", "telemetry_only"):
+        if self.uses_ecosystem_links:
             self.rc_link = VirtualRCLink(
                 VirtualRCLinkConfig(impairment=LinkImpairmentConfig(max_queue_size=64, seed=303))
             )
@@ -270,7 +285,7 @@ class _RLPolicyDriver:
                 schedule_config=MAVLinkScheduleConfig(),
             )
             self.mavlink_rx = MAVLinkReceiver(self.mavlink_link, stale_timeout_ms=150.0)
-            uses_cam = self.policy_kind in ("gate_detector_240p", "visual_ecosystem")
+            uses_cam = self.uses_fpv_camera
             if uses_cam:
                 self.video_link = VirtualVideoLink(
                     VirtualVideoLinkConfig(
@@ -297,11 +312,63 @@ class _RLPolicyDriver:
 
     @property
     def uses_ecosystem_links(self) -> bool:
-        return self.policy_kind in ("gate_detector_240p", "visual_ecosystem", "telemetry_only")
+        return self.uses_fpv_camera or self.policy_kind == "telemetry_only"
 
     @property
     def uses_fpv_camera(self) -> bool:
-        return self.policy_kind in ("gate_detector_240p", "visual_ecosystem")
+        return self.policy_kind in ("gate_detector_240p", "state_estimate", "visual_ecosystem")
+
+    def attach_state_filter(self, sim: SimulationCore, camera: Any, target_laps: int) -> None:
+        """Give a `state_estimate` policy the Kalman filter for this drone, camera and course."""
+        if self.policy_kind != "state_estimate":
+            return
+        from air65sim.perception.state_estimator import AirframeModel
+        from air65sim.perception.state_observer import CourseMap, StateObserver
+
+        assert sim.motor_bank is not None
+        self._state_observer = StateObserver(
+            1,
+            CourseMap(DEFAULT_ARENA_GATES, target_laps=target_laps),
+            camera,
+            AirframeModel.from_motor_bank(
+                sim.motor_bank,
+                mass_kg=sim.props.mass_kg,
+                drag_n_per_m_s=sim.config.aerodynamics.linear_drag_b_n_per_m_s,
+            ),
+            dt_s=self.policy_dt_s,
+        )
+
+    def _pack_state_obs(self, eco_obs: dict[str, Any], *, reset: bool) -> np.ndarray:
+        """Run the filter on what the receivers delivered and encode its state."""
+        from air65sim.rl.visual_env import detection_row
+
+        hwc = np.asarray(eco_obs["fpv_frame"], dtype=np.uint8)
+        mask = self.gate_detector.color_mask(hwc)
+        det = self.gate_detector.detect_mask(mask)
+        self.last_annotated_rgb = self._draw_overlay(hwc, det)
+        observer = self._state_observer
+        telemetry = np.concatenate([eco_obs["attitude"], eco_obs["angular_rate"]])[None].astype(float)
+        frame = {
+            "telemetry": telemetry,
+            "detection": detection_row(det)[None],
+            "points": observer.pad_points([self.gate_detector.corner_points(mask)]),
+            "delay_steps": np.zeros(1, dtype=np.int64),
+        }
+        if reset:
+            # The laptop is told where the drone was put down, as with a marked launch pad
+            start = np.array([[*self._start_xy, 0.0]])
+            observer.reset(np.zeros(1, dtype=np.int64), position_w=start, **frame)
+        else:
+            pulses = self.rc_tx.held_pulses_us
+            observer.update(np.array([(pulses.throttle_us - 1000.0) / 1000.0]), **frame)
+        obs = observer.observe(telemetry[:, 3:], self.action_adapter.last_action[None])[0]
+        if self.obs_rms is not None:
+            obs = np.clip(
+                (obs - self.obs_rms.mean) / np.sqrt(self.obs_rms.var + 1e-8),
+                -self.clip_obs,
+                self.clip_obs,
+            ).astype(np.float32)
+        return obs
 
     def try_hot_reload(self, candidate_path: Path) -> bool:
         """Reload PPO weights (and optional VecNormalize) in-place if checkpoint updated on disk."""
@@ -385,6 +452,7 @@ class _RLPolicyDriver:
             self.video_rx.poll(0.0)
 
         self.land_mode = False
+        self._start_xy = np.array(sim.state.position_w[:2], dtype=np.float64)
         eco_obs = self.obs_adapter.build_dict(sim_time_s=0.0, prev_action=initial_action)
         self._last_eco_obs = eco_obs
         self._last_obs = self._pack_ecosystem_obs(eco_obs, reset=True)
@@ -394,7 +462,8 @@ class _RLPolicyDriver:
         new_val = bool(enabled)
         if new_val != self.land_mode:
             self.land_mode = new_val
-            if self._last_eco_obs is not None:
+            # A state_estimate policy counts its own gates and needs no command
+            if self._last_eco_obs is not None and self.policy_kind != "state_estimate":
                 self._last_obs = self._pack_ecosystem_obs(
                     self._last_eco_obs, reset=False, repack=True
                 )
@@ -404,6 +473,8 @@ class _RLPolicyDriver:
     ) -> Any:
         """Build the policy input; `repack` rebuilds the current tick instead of adding one."""
         self._last_eco_obs = eco_obs
+        if self.policy_kind == "state_estimate":
+            return self._pack_state_obs(eco_obs, reset=reset)
         telem = self._encode_telem(
             eco_obs,
             target_yaw_rad=(self.target_yaw_rad if self.target_yaw_rad is not None else math.pi / 2.0),
@@ -754,6 +825,7 @@ def launch_viewer(
                     tilt_deg=(camera_tilt_override_deg if camera_tilt_override_deg is not None else 15.0),
                     color_order="RGB",
                 )
+                self.rl_driver.attach_state_filter(self.sim, cam_cfg, target_laps)
                 self._rl_fpv_backend = Panda3DFPVCamera(
                     graphics_engine=self.graphicsEngine,
                     graphics_pipe=self.pipe,
@@ -766,7 +838,7 @@ def launch_viewer(
                 self._rl_fpv_sensor = VirtualFPVCamera(
                     self._rl_fpv_backend, noise_std_u8=0.0, seed=seed
                 )
-                if self.rl_driver.policy_kind == "gate_detector_240p":
+                if self.rl_driver.policy_kind in ("gate_detector_240p", "state_estimate"):
                     # Writable RGB texture displaying live green gate polygon & corner markers!
                     tex = Texture("ai_fpv_pip_overlay")
                     tex.setup2dTexture(
@@ -1251,7 +1323,7 @@ def launch_viewer(
                             tag = (
                                 (
                                     ("GATE-RACE TAKEOFF" if not self._rl_has_lifted_off else "GATE-RACE 240P")
-                                    if self.rl_driver.policy_kind == "gate_detector_240p"
+                                    if self.rl_driver.policy_kind in ("gate_detector_240p", "state_estimate")
                                     else ("VISUAL-RL TAKEOFF" if not self._rl_has_lifted_off else "VISUAL-RL CONT")
                                 )
                                 if self.rl_driver.uses_fpv_camera

@@ -19,7 +19,7 @@ import math
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 import gymnasium as gym
 import numpy as np
@@ -28,6 +28,10 @@ from numpy.typing import NDArray
 
 from air65sim.communication.common import LinkImpairmentConfig
 from air65sim.communication.ecosystem import EcosystemConfig, VirtualFPVEcosystem
+from air65sim.communication.rc.channel_mapping import (
+    RCChannelMappingConfig,
+    quantize_pulse_us,
+)
 from air65sim.communication.video import AnalogFPVEffectsConfig
 from air65sim.core.state import RigidBodyState
 from air65sim.perception.gate_detector import (
@@ -35,6 +39,13 @@ from air65sim.perception.gate_detector import (
     GateDetector,
     HSVContourGateDetector,
     YOLOGateDetector,
+)
+from air65sim.perception.state_estimator import AirframeModel
+from air65sim.perception.state_observer import (
+    STATE_OBS_DIM,
+    STATE_OBS_LIMIT,
+    CourseMap,
+    StateObserver,
 )
 from air65sim.physics.obstacles import (
     DEFAULT_ARENA_GATES,
@@ -53,7 +64,9 @@ from air65sim.rl.observation_adapter import ObservationMode
 from air65sim.rl.reward import HoverRewardCalculator, HoverRewardConfig
 from air65sim.sensors.camera import FPVCameraConfig
 
-EcosystemRLMode = Literal["gate_detector_240p", "telemetry_plus_video", "telemetry_only"]
+EcosystemRLMode = Literal[
+    "gate_detector_240p", "state_estimate", "telemetry_plus_video", "telemetry_only"
+]
 EcosystemTaskMode = Literal["gate_race", "hover"]
 
 DETECTION_FEATURE_NAMES: tuple[str, ...] = (
@@ -185,6 +198,18 @@ def gate_detector_obs_history(observation_space: Any) -> int | None:
     return count if count >= 1 and rest == 0 else None
 
 
+def detection_row(det: GateDetection) -> NDArray[np.float64]:
+    """Unclipped detector output: visible, confidence, center, size, corners (14 numbers)."""
+    if not det.visible:
+        return np.zeros(14)
+    return np.array(
+        [
+            1.0, det.confidence, det.cx_norm, det.cy_norm,
+            det.width_norm, det.height_norm, *det.corners_norm,
+        ]
+    )  # fmt: skip
+
+
 def stack_obs_history(
     buffer: deque[NDArray[np.float32]], vec: NDArray[np.float32], *, reset: bool
 ) -> NDArray[np.float32]:
@@ -270,6 +295,9 @@ class VirtualEcosystemEnvConfig:
     # gate_detector_240p only: observation = the last N 34-D vectors, newest first. One vector
     # holds no speed or height; a short history lets the policy infer them, as a pilot does.
     obs_history: int = 1
+    # state_estimate only: "filter" flies on the Kalman filter fed by camera and telemetry;
+    # "simulated" trains without a camera, on the true state plus errors of the filter's size.
+    state_source: Literal["filter", "simulated"] = "filter"
     # Optional realistic analog FPV image effects & link latency
     analog_effects_enabled: bool = False
     analog_noise_level: float = 0.0
@@ -357,10 +385,16 @@ class VirtualEcosystemEnvConfig:
     )
 
     def __post_init__(self) -> None:
-        if self.observation_mode not in ("gate_detector_240p", "telemetry_plus_video", "telemetry_only"):
+        if self.observation_mode not in get_args(EcosystemRLMode):
             raise ValueError(
                 "VirtualEcosystemGymEnv enforces zero ground truth in observations; "
-                "use observation_mode='gate_detector_240p', 'telemetry_plus_video', or 'telemetry_only'."
+                f"use one of observation_mode={get_args(EcosystemRLMode)}."
+            )
+        if self.observation_mode == "state_estimate" and (
+            self.task != "gate_race" or self.yolo_weights_path is not None or not self.loop_gates
+        ):
+            raise ValueError(
+                "state_estimate needs the looped gate_race task and the HSV gate detector."
             )
         if self.task not in ("gate_race", "hover"):
             raise ValueError(f"Unsupported task={self.task!r}; expected 'gate_race' or 'hover'.")
@@ -516,7 +550,19 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
         self.render_mode = render_mode
         cfg = self.config
 
-        use_video = cfg.observation_mode in ("gate_detector_240p", "telemetry_plus_video")
+        use_state = cfg.observation_mode == "state_estimate"
+        if use_state and (
+            cfg.state_source != "filter"
+            or cfg.domain_randomization.enabled
+            or max(cfg.mavlink_latency_ms, cfg.video_latency_ms, cfg.rc_latency_ms) > 0.0
+        ):
+            raise NotImplementedError(
+                "state_estimate with a simulated estimate, domain randomization or link latency "
+                "needs the Warp backend."
+            )
+        use_video = use_state or cfg.observation_mode in (
+            "gate_detector_240p", "telemetry_plus_video"
+        )
         use_gate_detector = cfg.observation_mode == "gate_detector_240p"
         eco_obs_mode: ObservationMode = (
             "telemetry_plus_video" if use_video else "telemetry_only"
@@ -577,6 +623,24 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
                 self._gate_detector = YOLOGateDetector(cfg.yolo_weights_path)
             else:
                 self._gate_detector = HSVContourGateDetector()
+        self._state_observer: StateObserver | None = None
+        if use_state:
+            core = self.ecosystem.sim
+            assert core.motor_bank is not None
+            self._gate_detector = HSVContourGateDetector()
+            self._state_observer = StateObserver(
+                1,
+                CourseMap(
+                    cfg.gates, target_laps=cfg.target_laps, landing_pad_w=cfg.landing_pad_w
+                ),
+                eco_cfg.video_camera,
+                AirframeModel.from_motor_bank(
+                    core.motor_bank,
+                    mass_kg=core.props.mass_kg,
+                    drag_n_per_m_s=core.config.aerodynamics.linear_drag_b_n_per_m_s,
+                ),
+                dt_s=1.0 / cfg.policy_rate_hz,
+            )
         self._prev_detection: GateDetection | None = None
         self._last_detection: GateDetection = GateDetection.empty()
 
@@ -593,6 +657,10 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
                 high=np.tile(np.concatenate([_DET_HIGH, _TELEM_HIGH]), cfg.obs_history),
                 shape=(GATE_DETECTOR_OBS_DIM * cfg.obs_history,),
                 dtype=np.float32,
+            )
+        elif use_state:
+            self.observation_space = spaces.Box(
+                -STATE_OBS_LIMIT, STATE_OBS_LIMIT, (STATE_OBS_DIM,), np.float32
             )
         elif use_video:
             # Opsi A: Channel-first (3 * frame_stack, H, W) uint8 RGB stack for PyTorch CNN
@@ -669,6 +737,8 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
 
         hwc = np.asarray(eco_obs["fpv_frame"], dtype=np.uint8)
         self._last_rgb = hwc
+        if self._state_observer is not None:
+            return self._observe_state(eco_obs, hwc, reset=reset)
 
         if self._use_gate_detector and self._gate_detector is not None:
             video_ok = float(eco_obs["video_valid"][0]) > 0.5
@@ -690,6 +760,50 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
 
         stacked = np.concatenate(list(self._frame_buffer), axis=0)
         return {"image": stacked, "telemetry": telem}
+
+    def _observe_state(
+        self, eco_obs: dict[str, NDArray[Any]], rgb: NDArray[np.uint8], *, reset: bool
+    ) -> NDArray[np.float32]:
+        """Run the Kalman filter on what the receivers delivered and encode its state."""
+        observer, detector = self._state_observer, self._gate_detector
+        assert observer is not None and isinstance(detector, HSVContourGateDetector)
+        mask = detector.color_mask(rgb)
+        det = self._last_detection = detector.detect_mask(mask)
+        points = observer.pad_points([detector.corner_points(mask)])
+        telemetry = np.concatenate([eco_obs["attitude"], eco_obs["angular_rate"]])[None].astype(float)
+        frame = {
+            "telemetry": telemetry,
+            "detection": detection_row(det)[None],
+            "points": points,
+            "delay_steps": np.zeros(1, dtype=np.int64),
+        }
+        action = self._prev_action[None]
+        if reset:
+            start = self.ecosystem.sim.state
+            in_flight = bool(self._has_lifted_off)
+            # On the pad the laptop knows where the drone stands, up to how it was put down. Starts
+            # in the air exist only for practice and pretend the filter had been running before.
+            position = np.array([[self._target_pos[0], self._target_pos[1], 0.0]])
+            extra: dict[str, Any] = {}
+            if in_flight:
+                position = start.position_w[None] + self.np_random.normal(0.0, 0.03, (1, 3))
+                extra = {
+                    "velocity_w": start.velocity_w[None] + self.np_random.normal(0.0, 0.1, (1, 3)),
+                    "thrust_n": observer.filter.airframe.mass_kg * 9.80665,
+                    "position_std": (0.05, 0.05, 0.05),
+                    "velocity_std": 0.15,
+                }
+            observer.reset(
+                np.zeros(1, dtype=np.int64),
+                position_w=position,
+                gates_passed=self._start_leg,
+                **frame,
+                **extra,
+            )
+        else:
+            channels = quantize_pulse_us(1500.0 + 500.0 * action[0, 3], RCChannelMappingConfig())
+            observer.update(np.array([(channels - 1000.0) / 1000.0]), **frame)
+        return observer.observe(telemetry[:, 3:], action)[0]
 
     def _check_non_ground_crash(
         self,

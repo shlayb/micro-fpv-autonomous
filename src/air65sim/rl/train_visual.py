@@ -481,6 +481,7 @@ def train_visual_ppo(
         "gate_detector_240p": "ppo_gate_detector_240p.yaml",
         "telemetry_plus_video": "ppo_telemetry_video.yaml",
         "telemetry_only": "ppo_telemetry_attitude.yaml",
+        "state_estimate": "racing_state.yaml",
     }
     default_cfg_name = default_cfg_map[observation_mode]
     cfg_path = (
@@ -752,7 +753,10 @@ def train_visual_ppo(
             best_cb = BestVisualPolicyEvalCallback(
                 project_root=root,
                 # Evaluation always flies the whole course from the ground
-                env_config=replace(active_env_cfg, random_leg_start_prob=0.0),
+                # and, for state_estimate, with the real camera and Kalman filter
+                env_config=replace(
+                    active_env_cfg, random_leg_start_prob=0.0, state_source="filter"
+                ),
                 best_checkpoint_stem=best_stem,
                 eval_freq_timesteps=active_eval_freq,
                 # with 4, a lucky flight often picked the "best" policy
@@ -840,9 +844,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--mode",
-        choices=("gate_detector_240p", "telemetry_plus_video", "telemetry_only"),
+        choices=("gate_detector_240p", "state_estimate", "telemetry_plus_video", "telemetry_only"),
         default="gate_detector_240p",
-        help="Observation mode: gate_detector_240p (Opsi B, default), telemetry_plus_video (Opsi A CNN), or telemetry_only.",
+        help="Observation mode: gate_detector_240p (Opsi B, default), state_estimate (Kalman filter), "
+        "telemetry_plus_video (Opsi A CNN), or telemetry_only.",
     )
     parser.add_argument(
         "--task",

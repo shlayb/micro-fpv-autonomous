@@ -28,6 +28,14 @@ from air65sim.gpu.camera import GATE_FIELDS, GateMaskCamera, pack_gates
 from air65sim.gpu.device import resolve_sim_device
 from air65sim.gpu.flight import WarpFlightSim
 from air65sim.perception.gate_detector import HSVContourGateDetector
+from air65sim.perception.state_estimator import AirframeModel
+from air65sim.perception.state_observer import (
+    STATE_OBS_DIM,
+    STATE_OBS_LIMIT,
+    CourseMap,
+    SimulatedEstimate,
+    StateObserver,
+)
 from air65sim.physics.obstacles import (
     GateCollisionChecker,
     GateObstacleSpec,
@@ -42,6 +50,7 @@ from air65sim.rl.visual_env import (
     _TELEM_LOW,
     GATE_DETECTOR_OBS_DIM,
     VirtualEcosystemEnvConfig,
+    detection_row,
     sample_initial_state,
     sample_leg_start_state,
     sample_start_leg,
@@ -65,8 +74,8 @@ def check_supported(config: VirtualEcosystemEnvConfig) -> None:
         for bad, what in (
             (config.task != "gate_race", f"task {config.task!r} (only 'gate_race')"),
             (
-                config.observation_mode != "gate_detector_240p",
-                f"mode {config.observation_mode!r} (only 'gate_detector_240p')",
+                config.observation_mode not in ("gate_detector_240p", "state_estimate"),
+                f"mode {config.observation_mode!r} (only 'gate_detector_240p' and 'state_estimate')",
             ),
             (config.yolo_weights_path is not None, "YOLO weights"),
             (not config.high_fidelity_physics, "low-fidelity physics"),
@@ -119,14 +128,19 @@ class WarpGateRaceVecEnv(VecEnv):
         self.config = cfg = config or VirtualEcosystemEnvConfig()
         check_supported(cfg)
         root = Path(__file__).resolve().parents[3] if project_root is None else Path(project_root)
-        self.sim_device = resolve_sim_device(device)
+        # Without a camera to render, the float64 physics is faster on the CPU than on a GPU
+        no_camera = cfg.observation_mode == "state_estimate" and cfg.state_source == "simulated"
+        self.sim_device = resolve_sim_device("cpu" if no_camera and device == "auto" else device)
         self.render_mode = None
+        self._state_mode = cfg.observation_mode == "state_estimate"
         space = gym.spaces.Box(
             low=np.tile(np.concatenate([_DET_LOW, _TELEM_LOW]), cfg.obs_history),
             high=np.tile(np.concatenate([_DET_HIGH, _TELEM_HIGH]), cfg.obs_history),
             shape=(GATE_DETECTOR_OBS_DIM * cfg.obs_history,),
             dtype=np.float32,
         )
+        if self._state_mode:
+            space = gym.spaces.Box(-STATE_OBS_LIMIT, STATE_OBS_LIMIT, (STATE_OBS_DIM,), np.float32)
         super().__init__(int(n_envs), space, build_action_space())
 
         core = reference or SimulationCore.from_project_configs(
@@ -141,13 +155,14 @@ class WarpGateRaceVecEnv(VecEnv):
             core, self.num_envs, device=self.sim_device, rc_rate_hz=RC_RATE_HZ, rc_ticks_per_step=TICKS
         )
         self._detector = HSVContourGateDetector()
+        camera = FPVCameraConfig(
+            width=cfg.image_width,
+            height=cfg.image_height,
+            hfov_deg=cfg.hfov_deg,
+            tilt_deg=cfg.camera_tilt_deg,
+        )
         self.camera = GateMaskCamera(
-            FPVCameraConfig(
-                width=cfg.image_width,
-                height=cfg.image_height,
-                hfov_deg=cfg.hfov_deg,
-                tilt_deg=cfg.camera_tilt_deg,
-            ),
+            camera,
             self._detector.config,
             core.motor_layout,
             device=self.sim_device,
@@ -210,6 +225,26 @@ class WarpGateRaceVecEnv(VecEnv):
         self._battery_v = np.zeros(n)  # last BATTERY_STATUS received
         self._delivered = np.zeros((n, _N_DET))
         self._obs = np.zeros((n, cfg.obs_history, GATE_DETECTOR_OBS_DIM), dtype=np.float32)
+        self._corner_points: list[NDArray[np.float32]] = []
+        self._reported_rates = np.zeros((n, 3))
+        self.observer: StateObserver | None = None
+        self.simulated: SimulatedEstimate | None = None
+        if self._state_mode:
+            self._obs = np.zeros((n, 1, STATE_OBS_DIM), dtype=np.float32)
+            # The laptop flies by the nominal gate map; randomized gates are measuring errors.
+            course = CourseMap(
+                cfg.gates, target_laps=cfg.target_laps, landing_pad_w=cfg.landing_pad_w
+            )
+            if cfg.state_source == "simulated":
+                self.simulated = SimulatedEstimate(n, course, seed=seed)
+            else:
+                assert core.motor_bank is not None
+                airframe = AirframeModel.from_motor_bank(
+                    core.motor_bank,
+                    mass_kg=core.props.mass_kg,
+                    drag_n_per_m_s=core.config.aerodynamics.linear_drag_b_n_per_m_s,
+                )
+                self.observer = StateObserver(n, course, camera, airframe)
         self._actions = np.zeros((n, 4))
 
     # ------------------------------------------------------------------ public state
@@ -305,14 +340,76 @@ class WarpGateRaceVecEnv(VecEnv):
         # One thread on purpose: these are many tiny OpenCV calls, and threads would spend more
         # time fighting for the GIL than detecting (3.5x slower with four of them).
         out = np.zeros((len(envs), _N_DET))
+        self._corner_points.clear()
         for row, mask in zip(out, masks):
-            det = self._detector.detect_mask(mask)
-            if det.visible:
-                row[:] = (
-                    1.0, det.confidence, det.cx_norm, det.cy_norm,
-                    det.width_norm, det.height_norm, *det.corners_norm,
-                )  # fmt: skip
+            row[:] = detection_row(self._detector.detect_mask(mask))
+            if self.observer is not None:
+                self._corner_points.append(self._detector.corner_points(mask))
         return out
+
+    def _observe_state(self, envs: NDArray[np.int64], *, reset: bool) -> None:
+        """Update the state estimate of `envs` (all of them unless `reset`) and encode it."""
+        state = self.flight.state
+        telemetry = self._telemetry_sample(envs).astype(np.float64)
+        self._reported_rates[envs] = telemetry[:, 3:6]
+        if self.simulated is not None:
+            position, velocity, euler = state["pos"][envs], state["vel"][envs], telemetry[:, :3]
+            if reset:
+                self.simulated.reset(
+                    envs,
+                    position_w=position,
+                    velocity_w=velocity,
+                    euler=euler,
+                    gates_passed=self._start_leg[envs],
+                )
+            else:
+                self.simulated.update(position, velocity, euler)
+            obs = self.simulated.observe(self._reported_rates, self._prev_action)
+        else:
+            assert self.observer is not None
+            detection = self._detect(envs)
+            frame = {
+                "telemetry": telemetry[:, :6],
+                "detection": detection,
+                "points": self.observer.pad_points(self._corner_points),
+                "delay_steps": _wrap_steps(np.maximum(self._video_delay, self._mav_delay))[envs],
+            }
+            self._delivered[envs] = detection
+            if reset:
+                self._reset_filter(envs, frame)
+            else:
+                self.observer.update(self._sent_sticks[:, 0, 3], **frame)
+            obs = self.observer.observe(self._reported_rates, self._prev_action)
+        self._obs[envs, 0] = obs[envs]
+
+    def _reset_filter(self, envs: NDArray[np.int64], frame: dict[str, Any]) -> None:
+        assert self.observer is not None
+        state, cfg = self.flight.state, self.config
+        for flying in (False, True):
+            pick = self._lifted[envs] == flying
+            if not pick.any():
+                continue
+            rows = envs[pick]
+            # On the pad the laptop knows where the drone stands, up to how it was put down
+            position = np.tile([*cfg.target_position_w[:2], 0.0], (len(rows), 1))
+            extra: dict[str, Any] = {}
+            if flying:
+                # Starts in the air exist only for practice: pretend the filter had been running
+                noise = np.stack([self.rngs[e].standard_normal(6) for e in rows])
+                position = state["pos"][rows] + 0.03 * noise[:, :3]
+                extra = {
+                    "velocity_w": state["vel"][rows] + 0.1 * noise[:, 3:],
+                    "thrust_n": self.observer.filter.airframe.mass_kg * 9.80665,
+                    "position_std": (0.05, 0.05, 0.05),
+                    "velocity_std": 0.15,
+                }
+            self.observer.reset(
+                rows,
+                position_w=position,
+                gates_passed=self._start_leg[rows],
+                **{name: values[pick] for name, values in frame.items()},
+                **extra,
+            )
 
     def _telemetry_sample(self, envs: NDArray[np.int64]) -> NDArray[np.float32]:
         """What the flight controller would publish now: ATTITUDE fields and battery voltage."""
@@ -328,6 +425,9 @@ class WarpGateRaceVecEnv(VecEnv):
 
     def _observe(self, envs: NDArray[np.int64], *, reset: bool) -> None:
         """Sample sensors of `envs`, pass them through the links, and push an observation."""
+        if self._state_mode:
+            self._observe_state(envs, reset=reset)
+            return
         cfg = self.config
         for buffer, value in (
             (self._captured, self._detect(envs)),

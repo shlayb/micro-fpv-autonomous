@@ -124,8 +124,44 @@ class HSVContourGateDetector:
         if h < 16 or w < 16:
             return GateDetection.empty()
 
-        hsv = cv2.cvtColor(rgb_frame, cv2.COLOR_RGB2HSV)
-        return self.detect_mask(cv2.inRange(hsv, self._lo, self._hi))
+        return self.detect_mask(self.color_mask(rgb_frame))
+
+    def color_mask(self, rgb_frame: NDArray[np.uint8]) -> NDArray[np.uint8]:
+        """Binary `(H, W)` mask of the gate-colored pixels."""
+        return cv2.inRange(cv2.cvtColor(rgb_frame, cv2.COLOR_RGB2HSV), self._lo, self._hi)
+
+    def corner_points(self, mask: NDArray[np.uint8]) -> NDArray[np.float32]:
+        """All sharp frame corners `(k, 2)` in pixels, of every gate in view, near and far.
+
+        `mask` is a gate-color mask that already went through `detect_mask`, which blanks the
+        ducts in place. Points where the image edge or a blanked area cuts a frame are left out.
+        """
+        h, w = int(mask.shape[0]), int(mask.shape[1])
+        closed = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, self._kernel, iterations=1)
+        contours, _ = cv2.findContours(closed, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+        found = []
+        for cnt in contours:
+            if len(cnt) < 4 or cv2.contourArea(cnt) < self.config.min_opening_area_px:
+                continue
+            poly = cv2.approxPolyDP(cnt, 2.0, True).reshape(-1, 2).astype(np.float32)
+            if len(poly) < 3:
+                continue
+            before, after = np.roll(poly, 1, axis=0) - poly, np.roll(poly, -1, axis=0) - poly
+            reach = np.hypot(*before.T), np.hypot(*after.T)
+            cos = np.sum(before * after, axis=1) / np.maximum(reach[0] * reach[1], 1e-6)
+            sharp = (np.abs(cos) < 0.94) & (np.minimum(*reach) > 5.0)  # 20 to 160 degrees
+            found.append(poly[sharp])
+        if not found:
+            return np.zeros((0, 2), dtype=np.float32)
+        points = np.concatenate(found) + 0.5  # pixel index -> pixel center
+        margin = 3.0
+        x, y = points.T
+        real = (x > margin) & (x < w - margin) & (y > margin) & (y < h - margin)
+        if self.config.mask_bottom_corner_ducts:
+            y_cut = round(h * (1.0 - self.config.duct_mask_bottom_frac))
+            x_cut = round(w * self.config.duct_mask_side_frac)
+            real &= (np.minimum(x, w - x) > x_cut + margin) | (y < y_cut - margin)
+        return points[real]
 
     def detect_mask(self, mask: NDArray[np.uint8]) -> GateDetection:
         """Detect the gate in a binary `(H, W)` gate-color mask, which is modified in place."""
