@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from numpy.typing import NDArray
@@ -65,6 +65,19 @@ class VirtualVideoLink:
 
     def reconnect(self) -> None:
         self._channel.reconnect()
+
+    def apply_impairment(self, impairment: LinkImpairmentConfig) -> None:
+        """Switch the live channel to `impairment` (assigning `config` alone does not reach it).
+
+        Packets already in flight keep their delivery time; a new seed applies from `reset()`.
+        """
+        self.config = replace(self.config, impairment=impairment)
+        self._channel.config = impairment
+
+    def apply_analog_effects(self, analog_effects: AnalogFPVEffectsConfig) -> None:
+        """Switch the live effect processor to `analog_effects`; a new seed applies from `reset()`."""
+        self.config = replace(self.config, analog_effects=analog_effects)
+        self._effects.config = analog_effects
 
     def reset(self, *, seed: int | None = None) -> None:
         self._channel.reset(seed=seed)
