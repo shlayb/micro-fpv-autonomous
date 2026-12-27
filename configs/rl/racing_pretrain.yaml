@@ -1,0 +1,58 @@
+# Racing-style gate race: Air65 II Racing, one banked turn through all gates, at most 30 deg lean.
+#
+#   python -m air65sim.rl.racing_pretrain --backend warp
+#   python -m air65sim.rl.train_visual --backend warp --config configs/rl/racing_pretrain.yaml \
+#       --n-envs 128 --timesteps 1000000 --critic-warmup 50000 --log-std -2.7 --resume <checkpoint>
+
+experiment_name: "racing"
+algorithm: "PPO"
+vehicle_config: "configs/vehicles/air65_racing.yaml"
+controller_config: "configs/controller/air65_racing.yaml"
+observation_stage: "stage3_visual_fpv"
+headless_required: true
+rl_action_hz: 20.0
+seed: 42
+
+action_space:
+  space_type: "Box"
+  low: -1.0
+  high: 1.0
+  shape: [4]
+  channels: ["roll", "pitch", "yaw", "throttle"]
+  rc_mapping_convention: "rc_standard_1000_2000_us"
+
+ppo_hyperparameters:  # for fine-tuning the imitated policy with 128 or more environments
+  learning_rate: 3.0e-5
+  lr_end: 5.0e-6
+  n_steps: 1024
+  batch_size: 1024
+  n_epochs: 10
+  target_kl: 0.02
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_range: 0.2
+  ent_coef: 0.004
+  max_grad_norm: 0.5
+  log_std_init: -0.9
+  net_arch: [128, 128]
+  activation: "tanh"
+  use_vec_normalize: true
+  init_throttle_bias_to_hover: true
+
+env_overrides:
+  camera_tilt_deg: 30.0              # 15: up-tilt of the FPV camera
+  # The C03's advertised 160 deg fits the image diagonal: a 2.1 mm fisheye on a 1/3" sensor sees
+  # about 164 deg diagonally but 131 deg horizontally. This field is horizontal, for a flat lens.
+  hfov_deg: 128.0
+  race_time_penalty: 0.80            # 0.30
+  race_speed_soft_limit_m_s: 3.0     # 2.0: 30 deg of bank carries about 2.4 m/s here
+  tilt_comfort_cos: 0.866            # 0.82: free up to 30 deg ...
+  tilt_excess_weight: 30.0           # 1.50: ... and expensive beyond
+  rp_rate_weight: 0.02               # 0.045
+  rp_jerk_weight: 0.75               # 1.50
+  yaw_jerk_weight: 0.30              # 0.60: quick yaw keeps the nose on the gate
+  rp_stick_effort_weight: 0.15       # 0.35
+  rp_stick_soft_limit: 0.60          # 0.40
+
+# Fields of RacingTeacherConfig in src/air65sim/rl/racing_pretrain.py
+teacher_overrides: {}

@@ -75,6 +75,18 @@ latency or analog video noise:
 
 Keep each checkpoint next to its `_vecnormalize.pkl` file.
 
+### Racing style
+
+`racing_pretrain` imitates a racing pilot instead of the careful one: the Air65 II Racing flies one
+banked turn through all four gates at up to 30° of lean, with the nose locked on the gate centers.
+The autopilot itself needs about 6 s per lap instead of 7.5 s and passes the gates 7 cm off center
+instead of 10 cm. Camera (30° up-tilt, 128° horizontal) and rewards are in
+`configs/rl/racing_pretrain.yaml`; use the same file for the PPO run afterwards.
+
+```bash
+python -m air65sim.rl.racing_pretrain --backend warp
+```
+
 ### Training on the GPU
 
 `--backend warp` simulates every drone in one process on the GPU, instead of one process and one

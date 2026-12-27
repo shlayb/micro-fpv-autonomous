@@ -27,7 +27,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import gymnasium as gym
 import numpy as np
@@ -66,6 +66,27 @@ class TeacherConfig:
     yaw_gain: float = 4.0
     max_yaw_rate_rad_s: float = 4.0
     landing_descent_m_s: float = 0.45
+
+    def build_autopilot(self, sim: SimulationCore, hover_throttle_action: float) -> Autopilot:
+        return GateRaceAutopilot(sim, hover_throttle_action, self)
+
+
+class Autopilot(Protocol):
+    """Maps ground truth to the sticks the student has to imitate."""
+
+    def sticks(
+        self,
+        position: NDArray[np.float64],
+        velocity: NDArray[np.float64],
+        quaternion_wb: NDArray[np.float64],
+        tracker: GateProgressTracker,
+    ) -> NDArray[np.float32]: ...
+
+
+class AutopilotConfig(Protocol):
+    """A dataclass of gains that knows which autopilot it belongs to."""
+
+    def build_autopilot(self, sim: SimulationCore, hover_throttle_action: float) -> Autopilot: ...
 
 
 class GateRaceAutopilot:
@@ -153,11 +174,13 @@ class GateRaceAutopilot:
 
 
 class GateRaceTeacher:
-    """`GateRaceAutopilot` flying one `VirtualEcosystemGymEnv`."""
+    """An autopilot flying one `VirtualEcosystemGymEnv`."""
 
-    def __init__(self, env: VirtualEcosystemGymEnv, config: TeacherConfig | None = None) -> None:
+    def __init__(self, env: VirtualEcosystemGymEnv, config: AutopilotConfig | None = None) -> None:
         self.env = env
-        self._autopilot = GateRaceAutopilot(env.ecosystem.sim, env._hover_throttle_action, config)
+        self._autopilot = (config or TeacherConfig()).build_autopilot(
+            env.ecosystem.sim, env._hover_throttle_action
+        )
 
     def action(self) -> NDArray[np.float32]:
         """Teacher sticks for the current simulator state."""
@@ -170,7 +193,7 @@ class GateRaceTeacher:
 class TeacherLabelWrapper(gym.Wrapper):
     """Adds `info["teacher_action"]`, the teacher's sticks for the observation just returned."""
 
-    def __init__(self, env: VirtualEcosystemGymEnv, teacher: TeacherConfig | None = None) -> None:
+    def __init__(self, env: VirtualEcosystemGymEnv, teacher: AutopilotConfig | None = None) -> None:
         super().__init__(env)
         self._teacher = GateRaceTeacher(env, teacher)
 
@@ -191,10 +214,12 @@ class TeacherLabelVecEnv(VecEnvWrapper):
     A finished environment has already been reset, so its label goes into `reset_infos`.
     """
 
-    def __init__(self, venv: Any, teacher: TeacherConfig | None = None) -> None:
+    def __init__(self, venv: Any, teacher: AutopilotConfig | None = None) -> None:
         super().__init__(venv)
         self.reset_infos = venv.reset_infos
-        self._autopilot = GateRaceAutopilot(venv.reference, venv._hover_throttle_action, teacher)
+        self._autopilot = (teacher or TeacherConfig()).build_autopilot(
+            venv.reference, venv._hover_throttle_action
+        )
 
     def _label(self, env: int) -> NDArray[np.float32]:
         v: Any = self.venv
@@ -219,7 +244,7 @@ class _LabelEnvFactory:
     """Picklable environment factory for `SubprocVecEnv`."""
 
     def __init__(
-        self, root: Path, config: VirtualEcosystemEnvConfig, teacher: TeacherConfig
+        self, root: Path, config: VirtualEcosystemEnvConfig, teacher: AutopilotConfig
     ) -> None:
         self._root = root
         self._config = config
@@ -314,6 +339,7 @@ def pretrain_gate_race(
     use_subproc: bool = True,
     backend: SimBackend = "cpu",
     sim_device: str = "auto",
+    teacher: AutopilotConfig | None = None,
 ) -> Path:
     """Run DAgger and save a PPO checkpoint plus its `_vecnormalize.pkl`; return its path."""
     root = Path(project_root)
@@ -336,7 +362,7 @@ def pretrain_gate_race(
         rl_cfg.env_overrides,
         section="env_overrides",
     )
-    teacher = apply_overrides(TeacherConfig(), rl_cfg.teacher_overrides, section="teacher_overrides")
+    teacher = apply_overrides(teacher or TeacherConfig(), rl_cfg.teacher_overrides, section="teacher_overrides")
     if config.task != "gate_race" or config.observation_mode == "telemetry_plus_video":
         raise ValueError("Pretraining supports gate_race with a flat observation vector only.")
 
@@ -493,7 +519,12 @@ def pretrain_gate_race(
     return checkpoint
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    teacher: AutopilotConfig | None = None,
+    default_config: Path | None = None,
+) -> int:
     parser = argparse.ArgumentParser(description="Imitate a scripted autopilot before PPO training.")
     parser.add_argument("--project-root", type=Path, default=Path(__file__).resolve().parents[3])
     parser.add_argument(
@@ -514,9 +545,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--config",
         type=Path,
-        default=None,
-        help="RL config with the vehicle, rewards and autopilot speed "
-        "(default: configs/rl/ppo_gate_detector_240p.yaml).",
+        default=default_config,
+        help="RL config with the vehicle, rewards and autopilot gains "
+        f"(default: configs/rl/{(default_config or Path('ppo_gate_detector_240p.yaml')).name}).",
     )
     parser.add_argument("--rounds", type=int, default=20)
     parser.add_argument("--steps-per-round", type=int, default=8_000)
@@ -543,6 +574,7 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
         backend=args.backend,
         sim_device=args.sim_device,
+        teacher=teacher,
     )
     return 0
 

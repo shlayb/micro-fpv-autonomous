@@ -90,8 +90,9 @@ def test_random_leg_latency_and_history_are_identical():
     assert telemetry.max() < 1e-4
 
 
-def test_racing_drone_and_rewards_are_identical():
-    cfg = load_rl_config(ROOT / "configs" / "rl" / "ppo_gate_racing.yaml")
+@pytest.mark.parametrize("name", ["ppo_gate_racing.yaml", "racing_pretrain.yaml"])
+def test_racing_drone_and_rewards_are_identical(name: str):
+    cfg = load_rl_config(ROOT / "configs" / "rl" / name)
     config = apply_overrides(
         VirtualEcosystemEnvConfig(vehicle_name="air65_racing"), cfg.env_overrides, section="env"
     )
@@ -99,6 +100,7 @@ def test_racing_drone_and_rewards_are_identical():
     assert info is not None and info["gates_passed"] >= 1
     assert reward_err.max() < 1e-4
     assert obs_err[:, 18:].max() < 1e-4
+    assert np.mean(obs_err[:, :18].max(axis=1) < 0.05) > 0.80
 
 
 def test_domain_randomization_is_identical():

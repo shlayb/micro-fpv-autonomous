@@ -323,7 +323,11 @@ def _render_gate_masks(
 def duct_silhouette(
     camera: FPVCameraConfig, layout: QuadXMotorLayout, *, outer_radius_m: float = _DUCT_RADIUS_M
 ) -> NDArray[np.uint8]:
-    """`(H, W)` map of the drone's own ducts: 0 not in view, 1 duct wall, 2 top face."""
+    """`(H, W)` map of the drone's own ducts: 0 not in view, 1 duct wall, 2 top face.
+
+    The ducts are so close to the lens that the near clipping plane cuts them. Tilting the
+    camera up moves them behind it: at 30 deg nothing of them is left in the picture.
+    """
     tilt = math.radians(camera.tilt_deg)
     focal = 0.5 * camera.width / math.tan(0.5 * math.radians(camera.hfov_deg))
     right = (np.arange(camera.width) + 0.5 - 0.5 * camera.width) / focal
@@ -340,13 +344,14 @@ def duct_silhouette(
         b = ox * dx + oy * dy
         disc = b * b - a * (ox * ox + oy * oy - outer_radius_m**2)
         root = np.sqrt(np.maximum(disc, 0.0))
-        z_in, z_out = oz + (-b - root) / a * dz, oz + (-b + root) / a * dz
-        overlaps = (np.minimum(z_in, z_out) <= _DUCT_TOP_M) & (np.maximum(z_in, z_out) >= _DUCT_BOTTOM_M)
-        seen[(disc > 0.0) & (b < 0.0) & overlaps] = 1
+        for t in ((-b - root) / a, (-b + root) / a):  # near and far side of the wall
+            z = oz + t * dz
+            on_wall = (z >= _DUCT_BOTTOM_M) & (z <= _DUCT_TOP_M)
+            seen[(disc > 0.0) & (t >= camera.near_clip_m) & on_wall] = 1
         with np.errstate(divide="ignore"):
             t = (_DUCT_TOP_M - oz) / dz
         radius = np.hypot(ox + t * dx, oy + t * dy)
-        seen[(t > 0.0) & (radius >= _DUCT_INNER_RADIUS_M) & (radius <= outer_radius_m)] = 2
+        seen[(t >= camera.near_clip_m) & (radius >= _DUCT_INNER_RADIUS_M) & (radius <= outer_radius_m)] = 2
     return seen
 
 
