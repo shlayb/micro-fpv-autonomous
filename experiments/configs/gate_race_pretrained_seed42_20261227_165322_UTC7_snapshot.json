@@ -1,0 +1,347 @@
+{
+  "configs": {
+    "ecosystem_env": {
+      "analog_brightness_variation": 0.0,
+      "analog_effects_enabled": false,
+      "analog_interference_level": 0.0,
+      "analog_noise_level": 0.0,
+      "analog_scanline_strength": 0.0,
+      "arena_half_extent_xy_m": 3.6,
+      "arena_max_z_m": 3.0,
+      "camera_projection": "fisheye_equidistant",
+      "camera_snr_db": 50.0,
+      "camera_tilt_deg": 15.0,
+      "crash_z_m": 0.05,
+      "domain_randomization": {
+        "aero_drag_scale": {
+          "high": 1.15,
+          "low": 0.85,
+          "notes": "+-15% sensitivity around provisional whoop drag coefficients pending flight-log sys-ID.",
+          "provenance_category": "estimated_placeholder_sensitivity",
+          "source_ref": "configs/vehicles/air65_champion.yaml:aerodynamics.linear_drag_coeffs (status=unknown)",
+          "unit": "multiplier"
+        },
+        "analog_brightness_variation": {
+          "high": 0.05,
+          "low": 0.0,
+          "notes": "Camera auto-exposure / brightness variation.",
+          "provenance_category": "design_choice_link_impairment",
+          "source_ref": "VIRTUAL_FPV_ECOSYSTEM_ADDENDUM.md:Section 6 & Section 30",
+          "unit": "fraction"
+        },
+        "analog_noise_level": {
+          "high": 0.05,
+          "low": 0.0,
+          "notes": "Analog 5.8 GHz FPV static noise intensity.",
+          "provenance_category": "design_choice_link_impairment",
+          "source_ref": "VIRTUAL_FPV_ECOSYSTEM_ADDENDUM.md:Section 7 & Section 30",
+          "unit": "fraction"
+        },
+        "cg_offset_xy_m": {
+          "high": 0.0012,
+          "low": -0.0012,
+          "notes": "+-1.2 mm horizontal CG shift from 1S stick battery placement in tray.",
+          "provenance_category": "estimated_placeholder_sensitivity",
+          "source_ref": "PROMPT_AND_PRD.md:Section 17.6 & Section 39 (battery sliding CG variation)",
+          "unit": "m"
+        },
+        "enabled": false,
+        "gate_heading_jitter_deg": {
+          "high": 4.0,
+          "low": -4.0,
+          "notes": "+-4 deg per-gate yaw placement tolerance.",
+          "provenance_category": "design_choice_course_jitter",
+          "source_ref": "PROMPT_AND_PRD.md:Phase 7 racing gate robustness",
+          "unit": "deg"
+        },
+        "gate_xy_jitter_m": {
+          "high": 0.06,
+          "low": -0.06,
+          "notes": "+-6 cm per-gate XY placement tolerance around nominal 4-gate square circuit.",
+          "provenance_category": "design_choice_course_jitter",
+          "source_ref": "PROMPT_AND_PRD.md:Phase 7 racing gate robustness",
+          "unit": "m"
+        },
+        "inertia_scale": {
+          "high": 1.12,
+          "low": 0.88,
+          "notes": "+-12% sensitivity around provisional component-wise inertia estimate pending pendulum test.",
+          "provenance_category": "estimated_placeholder_sensitivity",
+          "source_ref": "PROMPT_AND_PRD.md:Section 17.6 & Section 39 (unmeasured inertia tensor)",
+          "unit": "multiplier"
+        },
+        "initial_battery_soc": {
+          "high": 1.0,
+          "low": 0.65,
+          "notes": "1S LAVA II 320 mAh LiHV operational flight charge envelope (3.85 V..4.35 V).",
+          "provenance_category": "documented_vendor_operating_range",
+          "source_ref": "configs/vehicles/air65_champion.yaml:battery.storage_voltage_v..max_voltage_v",
+          "unit": "soc_fraction"
+        },
+        "mass_delta_g": {
+          "high": 0.1,
+          "low": -0.34,
+          "notes": "Exact vendor FC mass spread: 3.76 g (solder-required) to 4.1 +- 0.1 g (solder-free).",
+          "provenance_category": "documented_vendor_uncertainty",
+          "source_ref": "configs/vehicles/air65_champion.yaml:mass.fc_solder_free_g & fc_solder_required_g",
+          "unit": "g"
+        },
+        "mavlink_latency_ms": {
+          "high": 12.0,
+          "low": 0.0,
+          "notes": "Simulated telemetry transport latency window.",
+          "provenance_category": "design_choice_link_impairment",
+          "source_ref": "VIRTUAL_FPV_ECOSYSTEM_ADDENDUM.md:Section 5.6 & Section 30",
+          "unit": "ms"
+        },
+        "motor_tau_scale": {
+          "high": 1.15,
+          "low": 0.85,
+          "notes": "+-15% sensitivity around provisional Level-3 rotor time constants pending optical RPM bench.",
+          "provenance_category": "estimated_placeholder_sensitivity",
+          "source_ref": "configs/vehicles/air65_champion.yaml:propulsion.motor.rise_time_s (status=unknown)",
+          "unit": "multiplier"
+        },
+        "rc_latency_ms": {
+          "high": 6.0,
+          "low": 0.0,
+          "notes": "Simulated RC control link latency window.",
+          "provenance_category": "design_choice_link_impairment",
+          "source_ref": "VIRTUAL_FPV_ECOSYSTEM_ADDENDUM.md:Section 11 & Section 30",
+          "unit": "ms"
+        },
+        "video_latency_ms": {
+          "high": 20.0,
+          "low": 0.0,
+          "notes": "Simulated 240p video receiver transport latency window.",
+          "provenance_category": "design_choice_link_impairment",
+          "source_ref": "VIRTUAL_FPV_ECOSYSTEM_ADDENDUM.md:Section 7 & Section 30",
+          "unit": "ms"
+        }
+      },
+      "enable_gate_collision": true,
+      "frame_stack": 3,
+      "gate_pass_base_bonus": 100.0,
+      "gate_pass_extra_per_gate": 0.0,
+      "gate_progress_scale": 25.0,
+      "gate_race_crash_penalty": 60.0,
+      "gates": [
+        {
+          "beam_depth_m": 0.05,
+          "center_xy": [
+            0.0,
+            1.0
+          ],
+          "frame_thickness_m": 0.2,
+          "gate_bottom_height_m": 0.3,
+          "heading_deg": 0.0,
+          "leg_radius_m": 0.045,
+          "name": "flight_gate_1",
+          "outer_size_m": 1.2,
+          "pass_dir_xy": [
+            0.0,
+            1.0
+          ]
+        },
+        {
+          "beam_depth_m": 0.05,
+          "center_xy": [
+            1.0,
+            2.0
+          ],
+          "frame_thickness_m": 0.2,
+          "gate_bottom_height_m": 0.3,
+          "heading_deg": 90.0,
+          "leg_radius_m": 0.045,
+          "name": "flight_gate_2",
+          "outer_size_m": 1.2,
+          "pass_dir_xy": [
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "beam_depth_m": 0.05,
+          "center_xy": [
+            2.0,
+            1.0
+          ],
+          "frame_thickness_m": 0.2,
+          "gate_bottom_height_m": 0.3,
+          "heading_deg": 180.0,
+          "leg_radius_m": 0.045,
+          "name": "flight_gate_3",
+          "outer_size_m": 1.2,
+          "pass_dir_xy": [
+            0.0,
+            -1.0
+          ]
+        },
+        {
+          "beam_depth_m": 0.05,
+          "center_xy": [
+            1.0,
+            0.0
+          ],
+          "frame_thickness_m": 0.2,
+          "gate_bottom_height_m": 0.3,
+          "heading_deg": 270.0,
+          "leg_radius_m": 0.045,
+          "name": "flight_gate_4",
+          "outer_size_m": 1.2,
+          "pass_dir_xy": [
+            -1.0,
+            0.0
+          ]
+        }
+      ],
+      "hfov_deg": 128.0,
+      "high_fidelity_physics": true,
+      "hover_success_radius_m": 0.45,
+      "image_height": 240,
+      "image_width": 320,
+      "init_pos_noise_m": 0.14,
+      "init_tilt_noise_rad": 0.1,
+      "init_vel_noise_m_s": 0.12,
+      "init_yaw_noise_rad": 0.16,
+      "landing_bonus": 150.0,
+      "landing_descent_soft_limit_m_s": 1.0,
+      "landing_descent_weight": 0.8,
+      "landing_max_vxy_m_s": 1.8,
+      "landing_max_vz_m_s": 1.5,
+      "landing_min_upright_cos": 0.75,
+      "landing_pad_w": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "landing_touchdown_z_m": 0.08,
+      "liftoff_altitude_m": 0.2,
+      "loop_gates": true,
+      "mavlink_latency_ms": 0.0,
+      "max_episode_steps": 240,
+      "max_roll_pitch_slew_per_s": 3.2,
+      "max_throttle_slew_per_s": 1.6,
+      "max_yaw_slew_per_s": 4.0,
+      "min_upright_cos": 0.25,
+      "obs_history": 10,
+      "observation_mode": "gate_detector_240p",
+      "policy_rate_hz": 20.0,
+      "race_overspeed_weight": 0.5,
+      "race_speed_soft_limit_m_s": 2.0,
+      "random_leg_landing_share": null,
+      "random_leg_max_speed_m_s": 1.5,
+      "random_leg_start_prob": 0.3,
+      "randomize_init": true,
+      "rc_latency_ms": 0.0,
+      "rc_update_rate_hz": 100.0,
+      "reward": {
+        "action_smoothness_l1_weight": 0.25,
+        "action_smoothness_weight": 0.45,
+        "alive_bonus": 0.65,
+        "crash_penalty": -100.0,
+        "pos_decay_rate": 2.0,
+        "pos_weight": 2.5,
+        "rate_penalty_weight": 0.012,
+        "throttle_smoothness_multiplier": 1.5,
+        "upright_weight": 0.7,
+        "vel_penalty_weight": 0.12
+      },
+      "rp_jerk_weight": 1.5,
+      "rp_rate_excess_weight": 0.12,
+      "rp_rate_soft_limit_rad_s": 3.5,
+      "rp_rate_weight": 0.045,
+      "rp_stick_effort_weight": 0.35,
+      "rp_stick_excess_weight": 1.2,
+      "rp_stick_soft_limit": 0.4,
+      "scene_illuminance_lux": 300.0,
+      "takeoff_from_ground": true,
+      "takeoff_grace_s": 1.8,
+      "target_laps": 1,
+      "target_position_w": [
+        0.0,
+        0.0,
+        0.9
+      ],
+      "target_yaw_rad": 1.5707963267948966,
+      "task": "gate_race",
+      "thr_jerk_weight": 0.3,
+      "tilt_comfort_cos": 0.82,
+      "tilt_excess_weight": 1.5,
+      "vehicle_name": "air65_champion",
+      "video_latency_ms": 0.0,
+      "yaw_alignment_weight": 0.35,
+      "yaw_invariant_obs": true,
+      "yaw_jerk_weight": 0.6,
+      "yaw_rate_excess_weight": 0.08,
+      "yaw_rate_soft_limit_rad_s": 4.5,
+      "yaw_rate_weight": 0.015,
+      "yaw_stick_effort_weight": 0.1,
+      "yolo_weights_path": null
+    },
+    "rl": {
+      "action_space": {
+        "channels": [
+          "roll",
+          "pitch",
+          "yaw",
+          "throttle"
+        ],
+        "high": 1.0,
+        "low": -1.0,
+        "rc_mapping_convention": "rc_standard_1000_2000_us",
+        "shape": [
+          4
+        ],
+        "space_type": "Box"
+      },
+      "algorithm": "PPO",
+      "controller_config": "configs/controller/air65_champion.yaml",
+      "experiment_name": "ppo_gate_detector_240p_champion",
+      "headless_required": true,
+      "observation_stage": "stage3_visual_fpv",
+      "ppo_hyperparameters": {
+        "activation": "tanh",
+        "batch_size": 128,
+        "clip_range": 0.2,
+        "ent_coef": 0.004,
+        "gae_lambda": 0.95,
+        "gamma": 0.99,
+        "init_throttle_bias_to_hover": true,
+        "learning_rate": 0.0003,
+        "log_std_init": -0.9,
+        "lr_end": 1.5e-05,
+        "max_grad_norm": 0.5,
+        "n_epochs": 10,
+        "n_steps": 1024,
+        "net_arch": [
+          128,
+          128
+        ],
+        "target_kl": 0.02,
+        "use_vec_normalize": true
+      },
+      "rl_action_hz": 20.0,
+      "seed": 42,
+      "vehicle_config": "configs/vehicles/air65_champion.yaml"
+    }
+  },
+  "created_at_utc": "2026-12-27T09:53:22.187582+00:00",
+  "environment": {
+    "PyYAML": "6.0.3",
+    "gymnasium": "1.4.0",
+    "matplotlib": "3.11.2",
+    "numpy": "2.5.3",
+    "panda3d": "1.10.16",
+    "pandas": "3.0.5",
+    "platform": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39",
+    "pydantic": "2.13.5",
+    "pytest": "9.1.1",
+    "python": "3.13.18",
+    "scipy": "1.18.1",
+    "stable-baselines3": "2.9.2",
+    "tensorboard": "2.22.0",
+    "torch": "2.16.0"
+  },
+  "seed": 42
+}
