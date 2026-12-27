@@ -814,7 +814,7 @@ def launch_viewer(
                 physics_hz=self.sim.config.physics_hz,
                 controller_hz=self.sim.config.controller_hz,
                 gyro_hz=self.sim.config.imu.gyro.sample_rate_hz,
-                fpv_tilt_deg=fpv_tilt_deg,
+                fpv_tilt_deg=mount_tilt_deg,
                 on_cycle_camera=self._cycle_camera,
                 on_toggle_mode=self._toggle_mode,
                 on_reset=self._reset_sim,
