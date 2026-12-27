@@ -109,7 +109,7 @@ def test_controller_and_rl_configs_validate() -> None:
         assert ctrl.rc_input.min_us == 1000.0
         assert ctrl.rc_input.center_us == 1500.0
         assert ctrl.rc_input.max_us == 2000.0
-        if variant == "air65_champion":
+        if variant != "air65_freestyle":
             # Phase 3 provisional SI-scaled Python tuning is explicitly estimated & separate from CLI 33/57/21
             assert ctrl.python_tuning.roll_kp.status == ProvenanceStatus.ESTIMATED
             assert ctrl.python_tuning.roll_kp.value is not None

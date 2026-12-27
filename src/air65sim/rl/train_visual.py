@@ -48,6 +48,7 @@ from air65sim.rl.visual_env import (
     gate_detector_obs_history,
 )
 from air65sim.utils.config import (
+    apply_overrides,
     load_controller_config,
     load_rl_config,
     load_simulation_config,
@@ -527,6 +528,10 @@ def train_visual_ppo(
         random_leg_start_prob=float(random_leg_start_prob) if task == "gate_race" else 0.0,
         domain_randomization=domain_randomization or DomainRandomizationConfig(enabled=False),
     )
+    if env_config is None:
+        active_env_cfg = apply_overrides(
+            active_env_cfg, rl_cfg.env_overrides, section="env_overrides"
+        )
     # Only raw-pixel end-to-end mode uses MultiInputPolicy + Dict image space
     is_raw_pixel_cnn = active_env_cfg.observation_mode == "telemetry_plus_video"
 

@@ -11,8 +11,9 @@ Enforces PROMPT_AND_PRD.md (v0.2-draft) source-data and architecture constraints
 
 from __future__ import annotations
 
+from dataclasses import fields, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -28,6 +29,8 @@ from air65sim.data.provenance import (
 
 if TYPE_CHECKING:
     from air65sim.physics.atmosphere import AtmosphereConfig
+
+T = TypeVar("T")
 
 
 class CoordinateConventionsConfig(BaseModel):
@@ -497,6 +500,10 @@ class RLConfig(BaseModel):
     seed: int = Field(default=42, ge=0)
     action_space: ActionSpaceConfig = Field(default_factory=ActionSpaceConfig)
     ppo_hyperparameters: dict[str, Any] = Field(default_factory=dict)
+    # Changed fields of `VirtualEcosystemEnvConfig` (rewards and rules of the gate race) and of
+    # `TeacherConfig` (autopilot imitated by `air65sim.rl.pretrain`)
+    env_overrides: dict[str, Any] = Field(default_factory=dict)
+    teacher_overrides: dict[str, Any] = Field(default_factory=dict)
 
 
 class AppConfig(BaseModel):
@@ -542,6 +549,15 @@ def load_controller_config(path: str | Path) -> ControllerConfig:
 def load_rl_config(path: str | Path) -> RLConfig:
     """Load and validate an RL experiment YAML configuration."""
     return RLConfig.model_validate(_load_yaml(path))
+
+
+def apply_overrides(config: T, overrides: dict[str, Any], *, section: str) -> T:
+    """Copy of dataclass `config` with the fields named in a YAML `section` replaced."""
+    known = {f.name for f in fields(config)}  # type: ignore[arg-type]
+    unknown = sorted(set(overrides) - known)
+    if unknown:
+        raise ValueError(f"{section}: {type(config).__name__} has no field {', '.join(unknown)}.")
+    return replace(config, **overrides)  # type: ignore[type-var]
 
 
 def load_app_config(path: str | Path) -> AppConfig:

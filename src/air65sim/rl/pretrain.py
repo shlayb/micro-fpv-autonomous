@@ -48,7 +48,7 @@ from air65sim.physics.quaternion import quat_to_euler_xyz, quat_to_rotation_matr
 from air65sim.rl.train import format_utc7_timestamp
 from air65sim.rl.train_visual import SimBackend, pin_observation_statistics
 from air65sim.rl.visual_env import VirtualEcosystemEnvConfig, VirtualEcosystemGymEnv
-from air65sim.utils.config import load_rl_config
+from air65sim.utils.config import apply_overrides, load_rl_config, load_vehicle_config
 from air65sim.utils.logging import configure_logging
 from air65sim.utils.reproducibility import seed_everything, write_config_snapshot
 
@@ -170,9 +170,9 @@ class GateRaceTeacher:
 class TeacherLabelWrapper(gym.Wrapper):
     """Adds `info["teacher_action"]`, the teacher's sticks for the observation just returned."""
 
-    def __init__(self, env: VirtualEcosystemGymEnv) -> None:
+    def __init__(self, env: VirtualEcosystemGymEnv, teacher: TeacherConfig | None = None) -> None:
         super().__init__(env)
-        self._teacher = GateRaceTeacher(env)
+        self._teacher = GateRaceTeacher(env, teacher)
 
     def reset(self, **kwargs: Any) -> tuple[Any, dict[str, Any]]:
         obs, info = self.env.reset(**kwargs)
@@ -191,10 +191,10 @@ class TeacherLabelVecEnv(VecEnvWrapper):
     A finished environment has already been reset, so its label goes into `reset_infos`.
     """
 
-    def __init__(self, venv: Any) -> None:
+    def __init__(self, venv: Any, teacher: TeacherConfig | None = None) -> None:
         super().__init__(venv)
         self.reset_infos = venv.reset_infos
-        self._autopilot = GateRaceAutopilot(venv.reference, venv._hover_throttle_action)
+        self._autopilot = GateRaceAutopilot(venv.reference, venv._hover_throttle_action, teacher)
 
     def _label(self, env: int) -> NDArray[np.float32]:
         v: Any = self.venv
@@ -218,13 +218,16 @@ class TeacherLabelVecEnv(VecEnvWrapper):
 class _LabelEnvFactory:
     """Picklable environment factory for `SubprocVecEnv`."""
 
-    def __init__(self, root: Path, config: VirtualEcosystemEnvConfig) -> None:
+    def __init__(
+        self, root: Path, config: VirtualEcosystemEnvConfig, teacher: TeacherConfig
+    ) -> None:
         self._root = root
         self._config = config
+        self._teacher = teacher
 
     def __call__(self) -> gym.Env[Any, Any]:
         return TeacherLabelWrapper(
-            VirtualEcosystemGymEnv(project_root=self._root, config=self._config)
+            VirtualEcosystemGymEnv(project_root=self._root, config=self._config), self._teacher
         )
 
 
@@ -297,6 +300,7 @@ def _fit_value(
 def pretrain_gate_race(
     *,
     project_root: str | Path,
+    rl_config_path: str | Path | None = None,
     output_dir: str | Path | None = None,
     env_config: VirtualEcosystemEnvConfig | None = None,
     n_envs: int = 8,
@@ -316,11 +320,23 @@ def pretrain_gate_race(
     logger = configure_logging("INFO")
     seed_everything(seed)
     rng = np.random.default_rng(seed)
-    rl_cfg = load_rl_config(root / "configs" / "rl" / "ppo_gate_detector_240p.yaml")
-    hyper = dict(rl_cfg.ppo_hyperparameters)
-    config = env_config or VirtualEcosystemEnvConfig(
-        policy_rate_hz=rl_cfg.rl_action_hz, random_leg_start_prob=0.3, obs_history=obs_history
+    rl_cfg = load_rl_config(
+        root / "configs" / "rl" / "ppo_gate_detector_240p.yaml"
+        if rl_config_path is None
+        else rl_config_path
     )
+    hyper = dict(rl_cfg.ppo_hyperparameters)
+    config = env_config or apply_overrides(
+        VirtualEcosystemEnvConfig(
+            vehicle_name=load_vehicle_config(root / rl_cfg.vehicle_config).vehicle.id,
+            policy_rate_hz=rl_cfg.rl_action_hz,
+            random_leg_start_prob=0.3,
+            obs_history=obs_history,
+        ),
+        rl_cfg.env_overrides,
+        section="env_overrides",
+    )
+    teacher = apply_overrides(TeacherConfig(), rl_cfg.teacher_overrides, section="teacher_overrides")
     if config.task != "gate_race" or config.observation_mode == "telemetry_plus_video":
         raise ValueError("Pretraining supports gate_race with a flat observation vector only.")
 
@@ -335,10 +351,11 @@ def pretrain_gate_race(
         from air65sim.gpu.race_env import WarpGateRaceVecEnv
 
         base = TeacherLabelVecEnv(
-            WarpGateRaceVecEnv(n_envs, config, project_root=root, device=sim_device, seed=seed)
+            WarpGateRaceVecEnv(n_envs, config, project_root=root, device=sim_device, seed=seed),
+            teacher,
         )
     else:
-        fns = [_LabelEnvFactory(root, config) for _ in range(n_envs)]
+        fns = [_LabelEnvFactory(root, config, teacher) for _ in range(n_envs)]
         base = SubprocVecEnv(fns) if use_subproc and n_envs > 1 else DummyVecEnv(fns)
     gamma = float(hyper.get("gamma", 0.99))
     try:
@@ -453,7 +470,8 @@ def pretrain_gate_race(
         logger.info("Pretrain critic loss=%.4f (normalized reward units)", value_loss)
 
         out = (root / "experiments") if output_dir is None else Path(output_dir)
-        run_id = f"gate_race_pretrained_seed{seed}_{format_utc7_timestamp()}"
+        name = "gate_race" if rl_config_path is None else rl_cfg.experiment_name
+        run_id = f"{name}_pretrained_seed{seed}_{format_utc7_timestamp()}"
         (out / "checkpoints").mkdir(parents=True, exist_ok=True)
         (out / "configs").mkdir(parents=True, exist_ok=True)
         checkpoint = out / "checkpoints" / f"{run_id}.zip"
@@ -493,6 +511,13 @@ def main(argv: list[str] | None = None) -> int:
         default="auto",
         help="Device of --backend warp: auto (GPU if present), cuda, cuda:N or cpu.",
     )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="RL config with the vehicle, rewards and autopilot speed "
+        "(default: configs/rl/ppo_gate_detector_240p.yaml).",
+    )
     parser.add_argument("--rounds", type=int, default=20)
     parser.add_argument("--steps-per-round", type=int, default=8_000)
     parser.add_argument("--epochs-per-round", type=int, default=10)
@@ -507,6 +532,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     pretrain_gate_race(
         project_root=args.project_root,
+        rl_config_path=args.config,
         n_envs=args.n_envs or (32 if args.backend == "warp" else 8),
         rounds=args.rounds,
         steps_per_round=args.steps_per_round,

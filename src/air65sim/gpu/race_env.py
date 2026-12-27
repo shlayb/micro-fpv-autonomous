@@ -739,7 +739,9 @@ class WarpGateRaceVecEnv(VecEnv):
         if cfg.target_laps > 0:
             done_course = ready
         corridor = np.where(self._lifted, 0.12 * np.exp(-3.5 * (pos[:, 2] - target[:, 2]) ** 2), 0.0)
-        race_time = -0.30 if cfg.loop_gates else np.where(done_course, 0.0, -0.30)
+        race_time: Any = -cfg.race_time_penalty
+        if not cfg.loop_gates:
+            race_time = np.where(done_course, 0.0, race_time)
         finish = np.zeros(self.num_envs)
         if not cfg.loop_gates:
             near = 0.30 + 1.20 * np.exp(-2.0 * np.linalg.norm(delta, axis=1))

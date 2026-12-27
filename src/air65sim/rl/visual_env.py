@@ -342,6 +342,7 @@ class VirtualEcosystemEnvConfig:
     # through Gate 1 at 5+ m/s to collect progress early and cannot make the next corner.
     race_speed_soft_limit_m_s: float = 2.0
     race_overspeed_weight: float = 0.50
+    race_time_penalty: float = 0.30  # cost of every policy step before the landing leg
     # Fraction of gate_race episodes that start in flight at a random later leg (between gates,
     # or on the landing leg), so every corner and the landing are practised from the start.
     # Training only: the evaluation env always flies the full course from the ground.
@@ -937,7 +938,8 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
             yaw_align = 0.12 * math.cos(yaw_true - desired_yaw)
             upright_att = 0.12 * upright_cos
             descent_ctrl = 0.0
-            time_penalty = -0.30 if (cfg.loop_gates or (not self._gate_tracker.course_completed)) else 0.0
+            racing = cfg.loop_gates or (not self._gate_tracker.course_completed)
+            time_penalty = -cfg.race_time_penalty if racing else 0.0
 
         # Penalize aggressive banking/pitching beyond smooth comfort angle (~35 deg)
         excess_tilt = max(0.0, cfg.tilt_comfort_cos - upright_cos)

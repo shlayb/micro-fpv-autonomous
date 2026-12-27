@@ -17,6 +17,7 @@ from air65sim.physics.obstacles import GateCollisionChecker
 from air65sim.rl.domain_randomization import DomainRandomizationConfig
 from air65sim.rl.pretrain import GateRaceTeacher
 from air65sim.rl.visual_env import VirtualEcosystemEnvConfig, VirtualEcosystemGymEnv
+from air65sim.utils.config import apply_overrides, load_rl_config
 from tests.test_warp_flight import make_core
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +33,8 @@ def quiet_scalar_env(config: VirtualEcosystemEnvConfig) -> VirtualEcosystemGymEn
 def fly_side_by_side(config: VirtualEcosystemEnvConfig, seed: int, *, wobble: float, steps: int = 240):
     """One episode of the scripted teacher in both environments with identical sticks."""
     scalar = quiet_scalar_env(config)
-    batch = WarpGateRaceVecEnv(1, config, project_root=ROOT, seed=seed, reference=make_core())
+    core = make_core(vehicle_name=config.vehicle_name)
+    batch = WarpGateRaceVecEnv(1, config, project_root=ROOT, seed=seed, reference=core)
     teacher = GateRaceTeacher(scalar)
     rng = np.random.default_rng(seed)
     try:
@@ -86,6 +88,17 @@ def test_random_leg_latency_and_history_are_identical():
     assert reward_err.max() < 1e-4
     telemetry = obs_err.reshape(len(obs_err), 3, 34)[:, :, 18:]
     assert telemetry.max() < 1e-4
+
+
+def test_racing_drone_and_rewards_are_identical():
+    cfg = load_rl_config(ROOT / "configs" / "rl" / "ppo_gate_racing.yaml")
+    config = apply_overrides(
+        VirtualEcosystemEnvConfig(vehicle_name="air65_racing"), cfg.env_overrides, section="env"
+    )
+    obs_err, reward_err, info = fly_side_by_side(config, 2, wobble=0.05)
+    assert info is not None and info["gates_passed"] >= 1
+    assert reward_err.max() < 1e-4
+    assert obs_err[:, 18:].max() < 1e-4
 
 
 def test_domain_randomization_is_identical():
