@@ -81,8 +81,12 @@ python scripts/run_viewer.py --policy experiments/checkpoints/<checkpoint>.zip
 ```
 
 Policies trained before the C03 lens model and the 8-point detector do not fit the current input
-and must be retrained. The results below come from that older setup. They are from scratch over
-240 evaluation laps per seed, without domain randomization, link latency or analog video noise:
+and must be retrained. With the current setup, pretraining alone (seed 42) landed all 240
+evaluation laps after passing all four gates. Other training seeds have not been tried yet, nor
+has this policy been tested with domain randomization, link latency or analog video noise.
+
+For comparison, the earlier camera and 4-corner detector gave, over 240 laps per seed under the
+same conditions:
 
 | Model | Seed 42 landed | Seed 7 landed |
 |---|---|---|
