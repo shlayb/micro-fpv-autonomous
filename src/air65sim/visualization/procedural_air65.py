@@ -719,12 +719,15 @@ def _build_3blade_prop_node(
 
 @dataclass
 class Air65VisualRig:
-    """Procedural Panda3D Air65 II scene-graph rig (strictly read-only on physics state)."""
+    """Panda3D Air65 II scene-graph rig (strictly read-only on physics state)."""
 
     root_np: Any  # panda3d.core.NodePath in World ENU
     propeller_nodes: tuple[Any, Any, Any, Any]
     spin_signs: tuple[float, float, float, float]
     prop_angles_deg: list[float]
+    # Lens position (Body FLU) and uptilt of the modeled camera, if the model defines them
+    camera_position_m: tuple[float, float, float] | None = None
+    camera_tilt_deg: float | None = None
 
     def update_from_state(self, state: RigidBodyState, dt_render_s: float = 0.0) -> None:
         """Update visual pose and propeller spin angles from an immutable `RigidBodyState`."""

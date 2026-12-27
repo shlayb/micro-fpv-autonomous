@@ -24,13 +24,14 @@ from air65sim.physics.propeller import QuadXMotorLayout
 from air65sim.sensors.camera import CameraFrame, VirtualFPVCamera
 from air65sim.sensors.imu import SensorObservation
 from air65sim.utils.config import VehicleConfig
+from air65sim.visualization.cad_air65 import AirframeModel, build_air65_airframe
 from air65sim.visualization.fpv_camera import (
     FPVCameraConfig,
     Panda3DFPVCamera,
     extract_rgb_from_texture,
 )
 from air65sim.visualization.hud import TelemetryHUD
-from air65sim.visualization.procedural_air65 import Air65VisualRig, build_procedural_air65
+from air65sim.visualization.procedural_air65 import Air65VisualRig
 from air65sim.visualization.scene import build_engineering_arena
 
 RenderMode = Literal["disabled", "offscreen", "window"]
@@ -74,6 +75,8 @@ class RendererConfig:
     chase_offset_world_m: tuple[float, float, float] = (-0.28, -0.22, 0.14)
     fpv_noise_std_u8: float = 0.0
     camera_seed: int = 0
+    # "cad" draws the Air65 II Racing CAD model. Trained policies expect "procedural".
+    airframe: AirframeModel = "procedural"
 
 
 class Panda3DRenderer:
@@ -135,8 +138,8 @@ class Panda3DRenderer:
         if self.config.arena_half_extent_m is not None:
             arena_kwargs["half_extent_m"] = self.config.arena_half_extent_m
         self._arena_np = build_engineering_arena(self._render_np, **arena_kwargs)
-        self._rig = build_procedural_air65(
-            self._render_np, self.layout, vehicle_cfg=self.vehicle_cfg
+        self._rig = build_air65_airframe(
+            self._render_np, self.layout, self.vehicle_cfg, airframe=self.config.airframe
         )
 
         if self.config.enable_fpv_camera:

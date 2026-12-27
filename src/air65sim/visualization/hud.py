@@ -199,6 +199,7 @@ class EngineeringCockpitHUD:
         physics_hz: float = 10_000.0,
         controller_hz: float = 4_000.0,
         gyro_hz: float = 8_000.0,
+        fpv_tilt_deg: float = 18.0,
         on_cycle_camera: Callable[[], None] | None = None,
         on_toggle_mode: Callable[[], None] | None = None,
         on_reset: Callable[[], None] | None = None,
@@ -739,7 +740,7 @@ class EngineeringCockpitHUD:
 
         self._fpv_tag = make_text(
             self._fpv_overlay,
-            "FPV ONBOARD  |  115 deg FOV  |  18 deg TILT",
+            f"FPV ONBOARD  |  115 deg FOV  |  {fpv_tilt_deg:.0f} deg TILT",
             (0.0, 0.88),
             0.026,
             (0.22, 0.74, 0.97, 0.85),

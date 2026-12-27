@@ -1,5 +1,10 @@
-"""Optional Panda3D 3D visualization, procedural Air65 rig, FPV camera, and HUD (Phase 5)."""
+"""Optional Panda3D 3D visualization, procedural and CAD Air65 rigs, FPV camera, and HUD (Phase 5)."""
 
+from air65sim.visualization.cad_air65 import (
+    AirframeModel,
+    build_air65_airframe,
+    build_cad_air65,
+)
 from air65sim.visualization.fpv_camera import (
     ColorOrder,
     FPVCameraConfig,
@@ -12,6 +17,7 @@ from air65sim.visualization.scene import build_engineering_arena
 
 __all__ = [
     "Air65VisualRig",
+    "AirframeModel",
     "ColorOrder",
     "EngineeringCockpitHUD",
     "FPVCameraConfig",
@@ -20,6 +26,8 @@ __all__ = [
     "RenderMode",
     "RendererConfig",
     "TelemetryHUD",
+    "build_air65_airframe",
+    "build_cad_air65",
     "build_engineering_arena",
     "build_procedural_air65",
     "format_hud_text",

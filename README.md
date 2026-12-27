@@ -18,7 +18,7 @@ Single-folder Python engineering simulator for the **BETAFPV Air65 II** brushles
 - [x] **Phase 2 (6-DOF Physics Core):** ENU/FLU coordinate frames, scalar-first `[w, x, y, z]` quaternion algebra, immutable SI rigid-body state, integer-tick clock, component-wise `estimated` inertia/CG placeholder, explicit quad-X motor layout (`props_in`/`props_out`), fixed-step RK4 6-DOF integrator, and 2,000–20,000 Hz timestep convergence verification.
 - [x] **Phase 3 (Betaflight-Inspired Python Flight Controller):** RC-standard 1000–2000 µs input mapping (`Box[-1, 1]`), Actual/Legacy rate curves in SI rad/s, PT1/Biquad LPF & Notch filters, derivative-on-measurement rate PID + saturation-aware anti-windup + optional feedforward, and airmode Quad-X motor mixer synced with `QuadXMotorLayout`.
 - [x] **Phase 4 (Virtual Sensors, Battery & Headless Closed-Loop Simulation):** deterministic virtual gyro/accelerometer (`noise`, `bias`, `scale`, `quantization`, `latency`, independent sampling rates), complementary attitude estimator, `SensorObservation` vs `PrivilegedState` separation, baseline 1S LiHV Thevenin battery (`estimated`), JSONL flight-log recording/replay, and nested-loop headless `SimulationCore`.
-- [x] **Phase 5 (Panda3D Visualization & Virtual FPV Camera):** procedural Python Air65 II Champion 3D rig (ducts, motors, animated 3-blade props, FC, LAVA II battery, canopy, C03 lens, antenna), World ENU engineering arena, configurable FLU-aligned offscreen FPV camera (`RGB`/`GRAY`, `uint8`), telemetry HUD, and verified bit-for-bit headless vs rendered physics parity.
+- [x] **Phase 5 (Panda3D Visualization & Virtual FPV Camera):** procedural Python Air65 II Champion 3D rig (ducts, motors, animated 3-blade props, FC, LAVA II battery, canopy, C03 lens, antenna), World ENU engineering arena, configurable FLU-aligned offscreen FPV camera (`RGB`/`GRAY`, `uint8`), telemetry HUD, and verified bit-for-bit headless vs rendered physics parity. The viewer also has a [CAD model](#cad-airframe) of the Air65 II Racing.
 - [x] **Phase 6 (Gymnasium & Stable-Baselines3 PPO Baseline):** headless `Air65GymEnv` passing SB3 `check_env`, uniform `Box[-1, 1]` RC-standard 1000–2000 µs action space, Stage 1 hover/attitude-rate observation & decomposed reward telemetry, `RewardComponentsCallback`, reproducible PPO training with config snapshots, checkpoint save/reload, and deterministic evaluation metrics.
 - [ ] **Phase 7:** Racing gates and staged observation curriculum.
 - [ ] **Phase 8:** Hardware calibration data import and sim-to-real comparison tools.
@@ -32,6 +32,21 @@ python scripts/validate_physics.py
 This checks the physics core against closed-form solutions and all 27 vendor bench rows; every check must stay within 1 %. It verifies the solver, not the airframe: drag, inertia, `kQ`, motor lag, and battery resistance are still `estimated` because nobody has measured them on a real Air65 II. See [docs/PHYSICS_AUDIT.md](docs/PHYSICS_AUDIT.md) for the findings, parameter bounds, and which measurement to make first.
 
 Air temperature, pressure, humidity, wind, and gusts are set under `environment` in `configs/simulation.yaml`. Wind needs the high-fidelity aerodynamics model.
+
+## CAD airframe
+
+The viewer shows a CAD model of the Air65 II Racing, drawn at true size from vendor drawings and
+photos, with the camera at 27° (about ±1°, measured from a side photo). To see the older model:
+
+```bash
+python scripts/run_viewer.py --airframe procedural
+```
+
+- **Appearance only:** physics, contact points, and vehicle configs don't use it.
+- **Trained policies are unaffected:** their camera still sees the procedural model that they were
+  trained with, and `RendererConfig.airframe` defaults to `"procedural"`.
+- **Update it:** ask Claude for the design's mesh export (JSON) in the chat that made it, then run
+  `python scripts/import_cad_airframe.py whoop.json`.
 
 ## Training the gate race
 
