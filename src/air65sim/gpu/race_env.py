@@ -419,12 +419,15 @@ class WarpGateRaceVecEnv(VecEnv):
                 )
                 self._set_course(env, dr.gates)
                 self._set_links(env, dr.rc_latency_ms, dr.mavlink_latency_ms, dr.video_latency_ms)
-                analog = max(dr.analog_noise_level, dr.analog_brightness_variation) > 1e-4
+                configured = cfg.analog_effects_enabled  # then the configured scanlines stay
+                analog = configured or (
+                    max(dr.analog_noise_level, dr.analog_brightness_variation) > 1e-4
+                )
                 self._set_analog(
                     env,
                     dr.analog_noise_level if analog else 0.0,
                     dr.analog_brightness_variation if analog else 0.0,
-                    0.08 if analog else 0.0,
+                    cfg.analog_scanline_strength if configured else 0.08 if analog else 0.0,
                 )
 
             leg = sample_start_leg(rng, cfg, len(cfg.gates))
