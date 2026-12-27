@@ -87,6 +87,33 @@ instead of 10 cm. Camera (30° up-tilt, 128° horizontal) and rewards are in
 python -m air65sim.rl.racing_pretrain --backend warp
 ```
 
+### Kalman filter: a policy that knows where it is
+
+With `configs/rl/racing_state.yaml` the policy no longer sees gate corners. A Kalman filter
+(`src/air65sim/perception/state_estimator.py`) combines the corners of all gates in the picture,
+the attitude telemetry and the throttle that was sent into position, velocity and attitude, and the
+policy gets that state relative to its next gate. The filter needs a map of the gates, so on a real
+course their positions have to be measured first.
+
+```bash
+python -m air65sim.rl.racing_pretrain --backend warp --config configs/rl/racing_state.yaml
+```
+
+```bash
+python scripts/run_viewer.py --config configs/rl/racing_state.yaml --policy experiments/checkpoints/<checkpoint>.zip
+```
+
+Training needs no camera: it uses the true state plus errors of the filter's size, which runs on the
+CPU at several thousand steps per second. Every `[VISUAL EVAL]` and the viewer use the real camera
+and filter. Results after pretraining only, on one seed:
+
+| Policy input | Landed | Largest lean |
+|---|---|---|
+| Gate corners, last 10 frames (`racing_pretrain.yaml`) | 88% of 240 laps | 72° |
+| Kalman filter state (`racing_state.yaml`) | 64 of 64 laps | 30° |
+
+In flight the filter is off by about 2 cm (median) and 8 cm (95%).
+
 ### Training on the GPU
 
 `--backend warp` simulates every drone in one process on the GPU, instead of one process and one
@@ -112,7 +139,7 @@ python -m air65sim.rl.train_visual --backend warp --n-envs 256 --timesteps 50000
 
 Checkpoints work in both simulators, so the viewer and evaluation commands stay the same.
 
-- **Supported:** `gate_race` with `gate_detector_240p` and the high-fidelity Champion model, including
+- **Supported:** `gate_race` with `gate_detector_240p` or `state_estimate` and high-fidelity physics, including
   domain randomization and link latency. Other modes stop with an error; use `--backend cpu`.
 - **Accuracy:** without sensor noise, physics and flight controller match `SimulationCore` to
   rounding error. The camera draws only what the gate detector looks at, and the detector itself is
