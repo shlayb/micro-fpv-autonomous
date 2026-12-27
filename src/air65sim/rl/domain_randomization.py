@@ -19,19 +19,23 @@ from __future__ import annotations
 import math
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import yaml
 
 from air65sim.communication.common import LinkImpairmentConfig
-from air65sim.communication.ecosystem import VirtualFPVEcosystem
 from air65sim.communication.video import AnalogFPVEffectsConfig
 from air65sim.core.simulator import SimulationCore
 from air65sim.physics.aerodynamics import WhoopAerodynamicsConfig, WhoopAerodynamicsModel
 from air65sim.physics.motor import DynamicMotorBank, DynamicMotorConfig
 from air65sim.physics.obstacles import DEFAULT_ARENA_GATES, GateObstacleSpec
 from air65sim.physics.rigid_body import RigidBodyProperties
+
+if TYPE_CHECKING:
+    # `communication.ecosystem` imports `rl.action_adapter`, which runs `rl/__init__.py` and
+    # this module, so importing it back at runtime would be circular.
+    from air65sim.communication.ecosystem import VirtualFPVEcosystem
 
 RandomizationProvenanceCategory = Literal[
     "documented_vendor_uncertainty",
