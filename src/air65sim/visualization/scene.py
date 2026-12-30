@@ -128,6 +128,7 @@ def build_engineering_arena(
     enable_fog: bool = True,
     fog_color: tuple[float, float, float] = (0.11, 0.15, 0.22),
     enable_flight_gate: bool = True,
+    gates: tuple[Any, ...] | None = None,  # a course from physics.obstacles.COURSES
     # Default 4-gate clockwise closed racing loop (2.0 m x 2.0 m square centered at (1.0, 1.0)):
     # Gate 1 (0, 1) 0 deg -> Gate 2 (1, 2) 90 deg -> Gate 3 (2, 1) 180 deg -> Gate 4 (1, 0) 270 deg -> Gate 1
     gate_distances_m: tuple[float, ...] = (1.0, 2.0, 1.0, 0.0),
@@ -170,7 +171,22 @@ def build_engineering_arena(
 
     # Four square FPV flight gates (picture-frame obstacles) with the geometry of
     # `physics.obstacles.DEFAULT_ARENA_GATES`, each rotated per `gate_headings_deg`.
-    if enable_flight_gate:
+    if enable_flight_gate and gates is not None:
+        for i, g in enumerate(gates, start=1):
+            _build_flight_gate(
+                arena_np,
+                center_xy=tuple(g.center_xy),
+                heading_deg=float(g.heading_deg),
+                outer_size_m=g.outer_size_m,
+                frame_thickness_m=g.frame_thickness_m,
+                beam_depth_m=g.beam_depth_m,
+                gate_bottom_height_m=g.gate_bottom_height_m,
+                leg_radius_m=g.leg_radius_m,
+                leg_inset_m=g.leg_inset_m,
+                foot_half_length_m=g.foot_half_length_m,
+                name_prefix=f"flight_gate_{i}",
+            )
+    elif enable_flight_gate:
         headings = list(gate_headings_deg)
         x_offsets = list(gate_x_offsets_m)
         for i, dist_m in enumerate(gate_distances_m, start=1):

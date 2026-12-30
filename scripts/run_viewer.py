@@ -44,7 +44,11 @@ if str(_SRC_DIR) not in sys.path:
 
 from air65sim.core import RigidBodyState, SimulationCore
 from air65sim.physics.arena import DEFAULT_ARENA
-from air65sim.physics.obstacles import DEFAULT_ARENA_GATES, GateCollisionChecker, GateProgressTracker
+from air65sim.physics.obstacles import (
+    COURSES,
+    GateCollisionChecker,
+    GateProgressTracker,
+)
 from air65sim.physics.quaternion import quat_from_euler_xyz, quat_to_euler_xyz, quat_to_rotation_matrix
 from air65sim.utils.config import load_vehicle_config
 from air65sim.visualization.cad_air65 import (
@@ -330,7 +334,7 @@ class _RLPolicyDriver:
         assert sim.motor_bank is not None
         self._state_observer = StateObserver(
             1,
-            CourseMap(DEFAULT_ARENA_GATES, target_laps=target_laps),
+            CourseMap(self._course_gates, target_laps=target_laps),
             camera,
             AirframeModel.from_motor_bank(
                 sim.motor_bank,
@@ -681,6 +685,7 @@ def launch_viewer(
     camera_tilt_override_deg: float | None = None,
     spawn_area_m: tuple[float, float, float, float] | None = None,
     realistic: bool = True,
+    course: str = "basic_plus",
 ) -> int:
     """Launch the interactive Panda3D Engineering Cockpit window."""
     ckpt_watch_dir = _PROJECT_ROOT / "experiments" / "checkpoints"
@@ -758,7 +763,8 @@ def launch_viewer(
 
     # Match exact training control cadence (50 Hz for Stage 1, 20 Hz for Jalur-2 MAVLink/Visual)
     effective_sim_dt = rl_driver.policy_dt_s if rl_driver is not None else float(sim_dt_per_frame_s)
-    demo_init_state = RigidBodyState.zeros(position_w=(0.0, 0.0, 0.55))
+    course_gates, course_start = COURSES[course]
+    demo_init_state = RigidBodyState.zeros(position_w=course_start)
 
     class Air65ViewerApp(ShowBase):
         def __init__(self) -> None:
@@ -783,9 +789,10 @@ def launch_viewer(
             self._rl_pause_until: float = 0.0
             self._rl_status_banner: str | None = None
             self._rl_has_lifted_off: bool = True
-            self._gate_collider = GateCollisionChecker(DEFAULT_ARENA_GATES)
+            self._course_gates = course_gates
+            self._gate_collider = GateCollisionChecker(course_gates)
             self._gate_tracker = GateProgressTracker(
-                DEFAULT_ARENA_GATES, loop=True, target_laps=target_laps
+                course_gates, loop=True, target_laps=target_laps
             )
             self._gate_flash_until: float = 0.0
             self._gate_flash_text: str = ""
@@ -799,7 +806,7 @@ def launch_viewer(
 
             # Build sleek ENU test-lab arena & high-detail Air65 II rig
             # (uses scene.py's default room & gate geometry)
-            self.arena_np = build_engineering_arena(self.render, enable_fog=True)
+            self.arena_np = build_engineering_arena(self.render, enable_fog=True, gates=course_gates)
             self.rig = build_air65_airframe(
                 self.render, self.sim.motor_layout, veh_cfg, airframe=airframe
             )
@@ -1636,6 +1643,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Show the simple scene that the AI camera sees instead of the ray-traced room.",
     )
+    parser.add_argument(
+        "--maps",
+        choices=tuple(COURSES),
+        default="basic_plus",
+        help="Course: basic_plus (4-gate loop, the RL policies were trained on it) or 8_turn (figure-8 with four gates).",
+    )
     parser.add_argument("--max-frames", type=int, default=None)
     parser.add_argument("--screenshot", type=Path, default=None)
     parser.add_argument("--offscreen", action="store_true")
@@ -1660,6 +1673,8 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     args = parser.parse_args(argv)
+    if args.policy is not None and args.maps != "basic_plus":
+        print(f"[maps] {args.maps}: the policy was trained on basic_plus; expect it to miss the new gates.")
     if args.spawn_area is not None:
         x0, x1, y0, y1 = args.spawn_area
         if x0 > x1 or y0 > y1:
@@ -1698,6 +1713,7 @@ def main(argv: list[str] | None = None) -> int:
         start_camera=args.camera,
         policy_path=args.policy,
         yolo_weights_path=args.yolo_weights,
+        course=args.maps,
         watch_live=args.watch,
         deterministic=not args.stochastic,
         episode_seconds=args.episode_seconds,

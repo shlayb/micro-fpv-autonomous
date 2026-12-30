@@ -65,7 +65,9 @@ from air65sim.physics.motor import (
     StaticMotorLookup,
 )
 from air65sim.physics.obstacles import (
+    COURSES,
     DEFAULT_ARENA_GATES,
+    EIGHT_TURN_ARENA_GATES,
     GateCollisionChecker,
     GateCollisionResult,
     GateObstacleSpec,
@@ -110,7 +112,9 @@ __all__ = [
     "WindModel",
     "air_density_kg_m3",
     "BodyWrench",
+    "COURSES",
     "DEFAULT_ARENA_GATES",
+    "EIGHT_TURN_ARENA_GATES",
     "DEFAULT_LIHV_1S_OCV_V",
     "DEFAULT_LIHV_1S_SOC_KNOTS",
     "DynamicMotorBank",

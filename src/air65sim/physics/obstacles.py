@@ -106,6 +106,23 @@ DEFAULT_ARENA_GATES: tuple[GateObstacleSpec, ...] = (
 )
 
 
+# Figure-8 course ("8_turn"): four gates on a 2.5 m grid, two loops that cross in the middle of the
+# room. Drone starts at the crossing, nose toward the top-right gate. Pass directions are given
+# explicitly, so the gate headings only orient the frames: east/west passes stand the gate on Y.
+EIGHT_TURN_ARENA_GATES: tuple[GateObstacleSpec, ...] = (
+    GateObstacleSpec(name="flight_gate_1", center_xy=(2.5, 2.5), heading_deg=90.0, pass_dir_xy=(1.0, 0.0)),
+    GateObstacleSpec(name="flight_gate_2", center_xy=(2.5, 0.0), heading_deg=270.0, pass_dir_xy=(-1.0, 0.0)),
+    GateObstacleSpec(name="flight_gate_3", center_xy=(0.0, 2.5), heading_deg=270.0, pass_dir_xy=(-1.0, 0.0)),
+    GateObstacleSpec(name="flight_gate_4", center_xy=(0.0, 0.0), heading_deg=90.0, pass_dir_xy=(1.0, 0.0)),
+)
+
+# Named courses for `--maps`, with the start point of the drone on each (world ENU, m)
+COURSES: dict[str, tuple[tuple[GateObstacleSpec, ...], tuple[float, float, float]]] = {
+    "basic_plus": (DEFAULT_ARENA_GATES, (0.0, 0.0, 0.55)),
+    "8_turn": (EIGHT_TURN_ARENA_GATES, (1.25, 1.25, 0.55)),
+}
+
+
 @dataclass(frozen=True)
 class GateCollisionResult:
     """Outcome of a solid gate collision check."""
