@@ -167,6 +167,7 @@ class WarpGateRaceVecEnv(VecEnv):
             core.motor_layout,
             device=self.sim_device,
             seed=seed,
+            arena=cfg.arena,
         )
         self._randomizer = DomainRandomizer(
             cfg.domain_randomization,
@@ -638,9 +639,11 @@ class WarpGateRaceVecEnv(VecEnv):
             crashed[hit] = True
 
         elapsed = self._steps / cfg.policy_rate_hz
-        out_of_bounds = (np.abs(pos[:, :2]) > cfg.arena_half_extent_xy_m).any(axis=1) | (
-            pos[:, 2] > cfg.arena_max_z_m
-        )
+        x_min, x_max, y_min, y_max = cfg.arena.flight_bounds()
+        out_of_bounds = (
+            (pos[:, 0] < x_min) | (pos[:, 0] > x_max) | (pos[:, 1] < y_min) | (pos[:, 1] > y_max)
+            | (pos[:, 2] > cfg.arena.max_altitude_m)
+        )  # fmt: skip
         crash("inverted_flip", up_z < cfg.min_upright_cos)
         crash("out_of_bounds", out_of_bounds)
         if cfg.enable_gate_collision:
@@ -734,7 +737,7 @@ class WarpGateRaceVecEnv(VecEnv):
     def _gate_collisions(
         self, start: NDArray[np.float64], end: NDArray[np.float64]
     ) -> NDArray[np.bool_]:
-        """Swept bounding cylinder against all gate beams and legs (`GateCollisionChecker`)."""
+        """Swept bounding cylinder against all gate beams, legs and feet (`GateCollisionChecker`)."""
         radius = self._collider.drone_radius_xy_m
         half_h = self._collider.drone_half_height_z_m
         travel = np.linalg.norm(end - start, axis=1)
@@ -742,7 +745,7 @@ class WarpGateRaceVecEnv(VecEnv):
         i = np.arange(1, samples.max() + 1)
         alpha = np.minimum(i[None, :] / samples[:, None], 1.0)  # (env, sample)
         points = start[:, None, :] + alpha[..., None] * (end - start)[:, None, :]
-        x0, y0, cos_h, sin_h, half, border, depth, bottom, leg = (
+        x0, y0, cos_h, sin_h, half, border, depth, bottom, leg, inset, foot = (
             self._gate_geom[:, None, :, k] for k in range(GATE_FIELDS)
         )
         dx, dy = points[..., 0:1] - x0, points[..., 1:2] - y0
@@ -760,7 +763,13 @@ class WarpGateRaceVecEnv(VecEnv):
             near = (lx - x) ** 2 + ly**2 <= (leg + radius) ** 2
             return near & (leg > 0.0) & (z <= bottom + half_h) & (z >= -half_h)
 
-        leg_x = half - 0.5 * border
+        def lying(x: Any) -> NDArray[np.bool_]:
+            foot_dx = np.maximum(np.abs(lx - x) - leg, 0.0)
+            foot_dy = np.maximum(np.abs(ly) - foot, 0.0)
+            level = (z >= -half_h) & (z <= 2.0 * leg + half_h) & (z <= bottom + half_h)
+            return level & (leg > 0.0) & (foot > 0.0) & (foot_dx**2 + foot_dy**2 <= radius**2)
+
+        leg_x = half - inset
         hit = (
             beam(-half, half, top - border, top)
             | beam(-half, half, bottom, bottom + border)
@@ -768,6 +777,8 @@ class WarpGateRaceVecEnv(VecEnv):
             | beam(inner, half, bottom + border, top - border)
             | post(-leg_x)
             | post(leg_x)
+            | lying(-leg_x)
+            | lying(leg_x)
         )
         return hit.any(axis=(1, 2))
 

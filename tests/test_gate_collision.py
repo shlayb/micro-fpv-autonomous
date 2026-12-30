@@ -57,49 +57,50 @@ def test_clear_passage_through_all_four_loop_gates() -> None:
     checker = GateCollisionChecker(DEFAULT_ARENA_GATES)
 
     # Gate 1 at (0.0, 1.0), heading=0 deg, South -> North
-    assert not checker.check_segment((0.0, 0.50, 0.90), (0.0, 1.50, 0.90)).collided
-    assert not checker.check_segment((0.35, 0.70, 0.53), (0.35, 1.30, 0.53)).collided
-    assert not checker.check_segment((0.0, 0.70, 0.15), (0.0, 1.30, 0.15)).collided
+    assert not checker.check_segment((0.0, 0.50, 0.60), (0.0, 1.50, 0.60)).collided
+    assert not checker.check_segment((0.25, 0.70, 0.33), (0.25, 1.30, 0.33)).collided
 
     # Gate 2 at (1.0, 2.0), heading=90 deg, West -> East
-    assert not checker.check_segment((0.50, 2.0, 0.90), (1.50, 2.0, 0.90)).collided
-    assert not checker.check_segment((0.70, 1.65, 0.90), (1.30, 1.65, 0.90)).collided
+    assert not checker.check_segment((0.50, 2.0, 0.60), (1.50, 2.0, 0.60)).collided
+    assert not checker.check_segment((0.70, 1.75, 0.60), (1.30, 1.75, 0.60)).collided
 
     # Gate 3 at (2.0, 1.0), heading=180 deg, North -> South
-    assert not checker.check_segment((2.0, 1.50, 0.90), (2.0, 0.50, 0.90)).collided
-    assert not checker.check_segment((1.65, 1.30, 0.90), (1.65, 0.70, 0.90)).collided
+    assert not checker.check_segment((2.0, 1.50, 0.60), (2.0, 0.50, 0.60)).collided
+    assert not checker.check_segment((1.75, 1.30, 0.60), (1.75, 0.70, 0.60)).collided
 
     # Gate 4 at (1.0, 0.0), heading=270 deg, East -> West
-    assert not checker.check_segment((1.50, 0.0, 0.90), (0.50, 0.0, 0.90)).collided
-    assert not checker.check_segment((1.30, 0.35, 0.90), (0.70, 0.35, 0.90)).collided
+    assert not checker.check_segment((1.50, 0.0, 0.60), (0.50, 0.0, 0.60)).collided
+    assert not checker.check_segment((1.30, 0.25, 0.60), (0.70, 0.25, 0.60)).collided
 
 
 @pytest.mark.parametrize(
     ("pos", "expected_gate", "expected_part"),
     [
         # Gate 1 (center=(0.0, 1.0), heading=0 deg)
-        ((0.0, 1.0, 1.40), "flight_gate_1", "top_beam"),
-        ((0.0, 1.0, 0.40), "flight_gate_1", "bottom_beam"),
-        ((-0.50, 1.0, 0.90), "flight_gate_1", "left_beam"),
-        ((0.50, 1.0, 0.90), "flight_gate_1", "right_beam"),
-        ((-0.50, 1.0, 0.15), "flight_gate_1", "leg_w"),
-        ((0.50, 1.0, 0.15), "flight_gate_1", "leg_e"),
-        ((0.0, 0.935, 1.40), "flight_gate_1", "top_beam"),
-        # Gate 2 (center=(1.0, 2.0), heading=90 deg -> spans world Y in [1.4, 2.6])
-        ((1.0, 2.0, 1.40), "flight_gate_2", "top_beam"),
-        ((1.0, 2.0, 0.40), "flight_gate_2", "bottom_beam"),
-        ((1.0, 1.50, 0.90), "flight_gate_2", "left_beam"),
-        ((1.0, 2.50, 0.90), "flight_gate_2", "right_beam"),
-        ((1.0, 1.50, 0.15), "flight_gate_2", "leg_w"),
-        ((1.0, 2.50, 0.15), "flight_gate_2", "leg_e"),
-        # Gate 3 (center=(2.0, 1.0), heading=180 deg -> spans world X in [1.4, 2.6])
-        ((2.0, 1.0, 1.40), "flight_gate_3", "top_beam"),
-        ((1.50, 1.0, 0.90), "flight_gate_3", "right_beam"),
-        ((2.50, 1.0, 0.90), "flight_gate_3", "left_beam"),
-        # Gate 4 (center=(1.0, 0.0), heading=270 deg -> spans world Y in [-0.6, 0.6])
-        ((1.0, 0.0, 0.40), "flight_gate_4", "bottom_beam"),
-        ((1.0, 0.50, 0.90), "flight_gate_4", "left_beam"),
-        ((1.0, -0.50, 0.90), "flight_gate_4", "right_beam"),
+        ((0.0, 1.0, 1.00), "flight_gate_1", "top_beam"),
+        ((0.0, 1.0, 0.20), "flight_gate_1", "bottom_beam"),
+        ((-0.40, 1.0, 0.60), "flight_gate_1", "left_beam"),
+        ((0.40, 1.0, 0.60), "flight_gate_1", "right_beam"),
+        ((-0.48, 1.0, 0.07), "flight_gate_1", "leg_w"),
+        ((0.48, 1.0, 0.07), "flight_gate_1", "leg_e"),
+        ((-0.48, 1.25, 0.04), "flight_gate_1", "foot_w"),
+        ((0.48, 0.75, 0.04), "flight_gate_1", "foot_e"),
+        ((0.0, 0.935, 1.00), "flight_gate_1", "top_beam"),
+        # Gate 2 (center=(1.0, 2.0), heading=90 deg -> spans world Y in [1.5, 2.5])
+        ((1.0, 2.0, 1.00), "flight_gate_2", "top_beam"),
+        ((1.0, 2.0, 0.20), "flight_gate_2", "bottom_beam"),
+        ((1.0, 1.60, 0.60), "flight_gate_2", "left_beam"),
+        ((1.0, 2.40, 0.60), "flight_gate_2", "right_beam"),
+        ((1.0, 1.52, 0.07), "flight_gate_2", "leg_w"),
+        ((1.0, 2.48, 0.07), "flight_gate_2", "leg_e"),
+        # Gate 3 (center=(2.0, 1.0), heading=180 deg -> spans world X in [1.5, 2.5])
+        ((2.0, 1.0, 1.00), "flight_gate_3", "top_beam"),
+        ((1.60, 1.0, 0.60), "flight_gate_3", "right_beam"),
+        ((2.40, 1.0, 0.60), "flight_gate_3", "left_beam"),
+        # Gate 4 (center=(1.0, 0.0), heading=270 deg -> spans world Y in [-0.5, 0.5])
+        ((1.0, 0.0, 0.20), "flight_gate_4", "bottom_beam"),
+        ((1.0, 0.40, 0.60), "flight_gate_4", "left_beam"),
+        ((1.0, -0.40, 0.60), "flight_gate_4", "right_beam"),
     ],
 )
 def test_solid_contact_on_every_beam_and_leg(
@@ -116,21 +117,21 @@ def test_solid_contact_on_every_beam_and_leg(
 
 
 def test_exact_circular_duct_corner_geometry() -> None:
-    """Circle of r=0.045 near outer beam corner (0.60, 0.975) uses true Euclidean distance."""
+    """Circle of r=0.045 near outer beam corner (0.50, 0.975) uses true Euclidean distance."""
     checker = GateCollisionChecker(
         (GateObstacleSpec(name="g1", center_xy=(0.0, 1.0), heading_deg=0.0),),
         drone_radius_xy_m=0.045,
         drone_half_height_z_m=0.018,
     )
-    assert not checker.check_point((0.636, 0.939, 0.90)).collided
-    hit = checker.check_point((0.630, 0.945, 0.90))
+    assert not checker.check_point((0.536, 0.939, 0.60)).collided
+    hit = checker.check_point((0.530, 0.945, 0.60))
     assert hit.collided is True
     assert hit.part_name == "right_beam"
 
 
 def test_swept_segment_prevents_high_speed_tunneling() -> None:
     checker = GateCollisionChecker(DEFAULT_ARENA_GATES)
-    hit = checker.check_segment((0.0, 0.70, 1.40), (0.0, 1.30, 1.40))
+    hit = checker.check_segment((0.0, 0.70, 1.00), (0.0, 1.30, 1.00))
     assert hit.collided is True
     assert hit.gate_name == "flight_gate_1"
     assert hit.part_name == "top_beam"
@@ -153,7 +154,7 @@ def test_visual_ecosystem_env_crashes_on_gate_collision() -> None:
             seed=7,
             options={
                 "initial_state": RigidBodyState.zeros(
-                    position_w=(0.0, 0.88, 0.40),
+                    position_w=(0.0, 0.88, 0.20),
                     velocity_w=(0.0, 3.0, 0.0),
                     quaternion_wb=quat_from_euler_xyz(0.0, 0.0, math.pi / 2.0),
                 )
@@ -177,21 +178,21 @@ def test_gate_progress_tracker_endless_4_gate_loop() -> None:
     tracker = GateProgressTracker(DEFAULT_ARENA_GATES, loop=True, target_laps=0)
     assert tracker.gates_passed == 0
     assert tracker.laps_completed == 0
-    assert np.allclose(tracker.active_target_w(), (0.0, 1.0, 0.90))
+    assert np.allclose(tracker.active_target_w(), (0.0, 1.0, 0.60))
 
     # Wrong gate order / wrong direction / outside opening rejected
-    assert not tracker.update((0.7, 2.0, 0.90), (1.3, 2.0, 0.90)).passed
-    assert not tracker.update((0.0, 1.2, 0.90), (0.0, 0.8, 0.90)).passed
+    assert not tracker.update((0.7, 2.0, 0.60), (1.3, 2.0, 0.60)).passed
+    assert not tracker.update((0.0, 1.2, 0.60), (0.0, 0.8, 0.60)).passed
     assert not tracker.update((0.0, 0.8, 1.60), (0.0, 1.2, 1.60)).passed
     assert tracker.gates_passed == 0
 
     # Complete Lap 1 across all 4 gates, then wrap straight into Lap 2 Gate 1!
     segments = [
-        ((0.0, 0.80, 0.90), (0.0, 1.20, 0.90), "flight_gate_1", 0),
-        ((0.70, 2.0, 0.90), (1.30, 2.0, 0.90), "flight_gate_2", 1),
-        ((2.0, 1.20, 0.90), (2.0, 0.80, 0.90), "flight_gate_3", 2),
-        ((1.30, 0.0, 0.90), (0.70, 0.0, 0.90), "flight_gate_4", 3),
-        ((0.0, 0.80, 0.90), (0.0, 1.20, 0.90), "flight_gate_1", 0),  # Lap 2!
+        ((0.0, 0.80, 0.60), (0.0, 1.20, 0.60), "flight_gate_1", 0),
+        ((0.70, 2.0, 0.60), (1.30, 2.0, 0.60), "flight_gate_2", 1),
+        ((2.0, 1.20, 0.60), (2.0, 0.80, 0.60), "flight_gate_3", 2),
+        ((1.30, 0.0, 0.60), (0.70, 0.0, 0.60), "flight_gate_4", 3),
+        ((0.0, 0.80, 0.60), (0.0, 1.20, 0.60), "flight_gate_1", 0),  # Lap 2!
     ]
     for step_i, (p0, p1, expected_name, expected_idx) in enumerate(segments, start=1):
         ev = tracker.update(p0, p1)
@@ -203,7 +204,7 @@ def test_gate_progress_tracker_endless_4_gate_loop() -> None:
 
     assert tracker.gates_passed == 5
     assert tracker.laps_completed == 1
-    assert np.allclose(tracker.active_target_w(), (1.0, 2.0, 0.90))  # Next: Lap 2 Gate 2!
+    assert np.allclose(tracker.active_target_w(), (1.0, 2.0, 0.60))  # Next: Lap 2 Gate 2!
 
 
 def test_gate_race_env_rewards_clean_passage_and_yaw_invariance() -> None:
@@ -225,7 +226,7 @@ def test_gate_race_env_rewards_clean_passage_and_yaw_invariance() -> None:
             seed=1,
             options={
                 "initial_state": RigidBodyState.zeros(
-                    position_w=(0.0, 0.0, 0.90),
+                    position_w=(0.0, 0.0, 0.60),
                     quaternion_wb=quat_from_euler_xyz(0.0, 0.0, math.pi / 2.0),
                 )
             },
@@ -234,7 +235,7 @@ def test_gate_race_env_rewards_clean_passage_and_yaw_invariance() -> None:
             seed=1,
             options={
                 "initial_state": RigidBodyState.zeros(
-                    position_w=(2.0, 2.0, 0.90),
+                    position_w=(2.0, 2.0, 0.60),
                     quaternion_wb=quat_from_euler_xyz(0.0, 0.0, -math.pi / 2.0),
                 )
             },
@@ -246,7 +247,7 @@ def test_gate_race_env_rewards_clean_passage_and_yaw_invariance() -> None:
             seed=1,
             options={
                 "initial_state": RigidBodyState.zeros(
-                    position_w=(0.0, 0.0, 0.90),
+                    position_w=(0.0, 0.0, 0.60),
                     quaternion_wb=quat_from_euler_xyz(0.0, 0.0, math.pi / 2.0),
                 )
             },
@@ -264,7 +265,7 @@ def test_gate_race_env_rewards_clean_passage_and_yaw_invariance() -> None:
             seed=2,
             options={
                 "initial_state": RigidBodyState.zeros(
-                    position_w=(0.0, 0.92, 0.90),
+                    position_w=(0.0, 0.92, 0.60),
                     velocity_w=(0.0, 3.0, 0.0),
                     quaternion_wb=quat_from_euler_xyz(0.0, 0.0, math.pi / 2.0),
                 )
@@ -416,7 +417,7 @@ def test_stage1_air65_env_crashes_on_gate_collision() -> None:
             seed=11,
             options={
                 "initial_state": RigidBodyState.zeros(
-                    position_w=(0.0, 0.90, 1.40),
+                    position_w=(0.0, 0.90, 1.00),
                     velocity_w=(0.0, 3.5, 0.0),
                 )
             },

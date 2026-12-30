@@ -26,6 +26,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from air65sim.core.simulator import SimulationCore
 from air65sim.core.state import RigidBodyState
+from air65sim.physics.arena import DEFAULT_ARENA, ArenaSpec
 from air65sim.physics.obstacles import (
     DEFAULT_ARENA_GATES,
     GateCollisionChecker,
@@ -202,8 +203,7 @@ class Stage2GateEnvConfig:
     randomize_init: bool = True
     init_pos_noise_m: float = 0.12
     init_yaw_noise_rad: float = 0.16
-    arena_half_extent_xy_m: float = 3.60
-    arena_max_z_m: float = 3.00
+    arena: ArenaSpec = DEFAULT_ARENA
     crash_z_m: float = 0.05
     min_upright_cos: float = 0.25
     enable_gate_collision: bool = True
@@ -320,7 +320,7 @@ class Stage2GateRacingEnv(gym.Env[NDArray[np.float32], NDArray[np.float32]]):
         if options and "initial_state" in options:
             init_state = options["initial_state"]
         else:
-            z0 = 0.0 if self.config.takeoff_from_ground else 0.90
+            z0 = 0.0 if self.config.takeoff_from_ground else 0.60
             if self.config.randomize_init:
                 px = float(self.np_random.uniform(-self.config.init_pos_noise_m, self.config.init_pos_noise_m))
                 py = float(self.np_random.uniform(-self.config.init_pos_noise_m, self.config.init_pos_noise_m))
@@ -427,11 +427,7 @@ class Stage2GateRacingEnv(gym.Env[NDArray[np.float32], NDArray[np.float32]]):
         p = st.position_w
         if upright_cos < cfg.min_upright_cos:
             term_reason = "inverted_flip"
-        elif (
-            abs(float(p[0])) > cfg.arena_half_extent_xy_m
-            or abs(float(p[1])) > cfg.arena_half_extent_xy_m
-            or float(p[2]) > cfg.arena_max_z_m
-        ):
+        elif not cfg.arena.contains(p):
             term_reason = "out_of_bounds"
         elif self._gate_collider is not None:
             hit = self._gate_collider.check_segment(prev_pos, p)

@@ -47,6 +47,7 @@ from air65sim.perception.state_observer import (
     CourseMap,
     StateObserver,
 )
+from air65sim.physics.arena import DEFAULT_ARENA, ArenaSpec
 from air65sim.physics.obstacles import (
     DEFAULT_ARENA_GATES,
     GateCollisionChecker,
@@ -319,16 +320,15 @@ class VirtualEcosystemEnvConfig:
     max_roll_pitch_slew_per_s: float = 3.2
     max_yaw_slew_per_s: float = 4.0
     max_episode_steps: int = 240      # 12.0 s at 20 Hz (takeoff + full lap + soft landing)
-    target_position_w: tuple[float, float, float] = (0.0, 0.0, 0.90)
+    target_position_w: tuple[float, float, float] = (0.0, 0.0, 0.60)
     target_yaw_rad: float = math.pi / 2.0  # Facing +Y North straight at Gate 1
     randomize_init: bool = True
     init_pos_noise_m: float = 0.14
     init_vel_noise_m_s: float = 0.12
     init_tilt_noise_rad: float = 0.10  # ~5.7 deg (used when takeoff_from_ground=False)
     init_yaw_noise_rad: float = 0.16   # ~9.2 deg around North so gate stays in FOV
-    # Arena safety termination bounds (fits 8 m x 8 m 4-gate closed loop with 1.0 m outer buffer)
-    arena_half_extent_xy_m: float = 3.60
-    arena_max_z_m: float = 3.00
+    # Arena safety termination bounds (walls, net and pipes of the real 7 m x 4.5 m room)
+    arena: ArenaSpec = DEFAULT_ARENA
     crash_z_m: float = 0.05
     min_upright_cos: float = 0.25
     hover_success_radius_m: float = 0.45
@@ -817,11 +817,7 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
         rot = quat_to_rotation_matrix(state.quaternion_wb)
         if float(rot[2, 2]) < cfg.min_upright_cos:
             return "inverted_flip"
-        if (
-            abs(float(p[0])) > cfg.arena_half_extent_xy_m
-            or abs(float(p[1])) > cfg.arena_half_extent_xy_m
-            or float(p[2]) > cfg.arena_max_z_m
-        ):
+        if not cfg.arena.contains(p):
             return "out_of_bounds"
 
         if self._gate_collider is not None:
@@ -978,7 +974,7 @@ class VirtualEcosystemGymEnv(gym.Env[Any, NDArray[np.float32]]):
         return obs, info
 
     def _weighted_dist_to_active_target(self, position_w: NDArray[np.float64]) -> float:
-        """Anisotropic 3D distance favoring climbing to gate altitude (0.90 m) before horizontal surge."""
+        """Anisotropic 3D distance favoring climbing to gate altitude (0.60 m) before horizontal surge."""
         tgt = self._gate_tracker.active_target_w()
         dx = float(tgt[0] - position_w[0])
         dy = float(tgt[1] - position_w[1])

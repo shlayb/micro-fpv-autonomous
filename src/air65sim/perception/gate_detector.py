@@ -94,7 +94,7 @@ class HSVGateDetectorConfig:
     hsv_upper: tuple[int, int, int] = (118, 255, 255)
     # Mask static bottom-left / bottom-right corners where the drone's own blue whoop ducts appear
     mask_bottom_corner_ducts: bool = True
-    duct_mask_bottom_frac: float = 0.28  # bottom 28% of image height
+    duct_mask_bottom_frac: float = 0.30  # bottom 30% of image height: up to the duct rims
     duct_mask_side_frac: float = 0.30    # outer 30% on left & right edges
     min_contour_area_px: float = 120.0
     min_opening_area_px: float = 60.0

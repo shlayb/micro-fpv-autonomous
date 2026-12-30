@@ -25,6 +25,7 @@ from numpy.typing import NDArray
 from air65sim.core.events import SimEventType
 from air65sim.core.simulator import SimulationCore
 from air65sim.core.state import RigidBodyState
+from air65sim.physics.arena import DEFAULT_ARENA, ArenaSpec
 from air65sim.physics.obstacles import (
     DEFAULT_ARENA_GATES,
     GateCollisionChecker,
@@ -52,8 +53,7 @@ class Air65EnvConfig:
     init_tilt_noise_rad: float = 0.12  # ~7 deg
     init_vel_noise_m_s: float = 0.15
     # Safety & termination bounds
-    arena_half_extent_xy_m: float = 4.0
-    arena_max_z_m: float = 4.0
+    arena: ArenaSpec = DEFAULT_ARENA
     crash_z_m: float = 0.05
     min_upright_cos: float = 0.25  # ~75.5 deg tilt triggers flip termination
     enable_gate_collision: bool = True
@@ -231,11 +231,7 @@ class Air65GymEnv(gym.Env[NDArray[np.float32], NDArray[np.float32]]):
         if float(rot_wb[2, 2]) < self.config.min_upright_cos:
             return "inverted_flip"
 
-        if (
-            abs(float(state.position_w[0])) > self.config.arena_half_extent_xy_m
-            or abs(float(state.position_w[1])) > self.config.arena_half_extent_xy_m
-            or float(state.position_w[2]) > self.config.arena_max_z_m
-        ):
+        if not self.config.arena.contains(state.position_w):
             return "out_of_bounds"
 
         if self._gate_collider is not None:

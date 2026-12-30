@@ -1,12 +1,15 @@
 """Solid 3D FPV gate obstacle geometry & swept collision checking (pure Python, headless-safe).
 
 Single source of truth matching `air65sim.visualization.scene._build_flight_gate`:
-- Gate outer square: `outer_size_m x outer_size_m` (default 1.20 m x 1.20 m)
-- Border thickness: `frame_thickness_m` (default 0.20 m -> 0.80 m x 0.80 m clear opening)
-- Frame beam depth: `beam_depth_m` (default 0.05 m)
-- Bottom height above floor: `gate_bottom_height_m` (default 0.30 m -> z in [0.30, 1.50] m)
-- Two vertical support legs of radius `leg_radius_m` (0.045 m) at local x = +-(outer/2 - border/2),
-  spanning z in [0.0, gate_bottom_height_m].
+The defaults are the real gate: a frame of 1 inch PVC pipe with cardboard borders on both faces.
+- Gate outer square: `outer_size_m x outer_size_m` (default 1.00 m x 1.00 m)
+- Border thickness: `frame_thickness_m` (default 0.20 m -> 0.60 m x 0.60 m clear opening)
+- Frame beam depth: `beam_depth_m` (default 0.05 m), treated as solid
+- Bottom height above floor: `gate_bottom_height_m` (default 0.10 m -> z in [0.10, 1.10] m)
+- Two vertical support legs of radius `leg_radius_m` (0.02 m, the PVC fittings) at local
+  x = +-(outer/2 - leg_inset_m), spanning z in [0.0, gate_bottom_height_m].
+- Two feet lying on the floor under the legs, `2 * leg_radius_m` wide and high, reaching
+  `foot_half_length_m` (0.30 m) to the front and back.
 - Rotated around world +Z by `heading_deg` (matching Panda3D `setH(heading_deg)`):
   * `heading_deg = 0.0` -> gate plane spans local X, opening faces along +Y (North).
   * `heading_deg = 90.0` -> gate plane spans world Y, opening faces along +X (East).
@@ -31,11 +34,13 @@ class GateObstacleSpec:
     name: str
     center_xy: tuple[float, float]
     heading_deg: float = 0.0
-    outer_size_m: float = 1.2
+    outer_size_m: float = 1.0
     frame_thickness_m: float = 0.2
     beam_depth_m: float = 0.05
-    gate_bottom_height_m: float = 0.3
-    leg_radius_m: float = 0.045
+    gate_bottom_height_m: float = 0.1
+    leg_radius_m: float = 0.02
+    leg_inset_m: float = 0.02  # from the outer edge of the frame to the leg axis
+    foot_half_length_m: float = 0.3  # 0: no feet
     # Unit XY direction vector defining forward passage through the gate opening.
     # None defaults to clockwise compass heading from +Y North: (sin(h), cos(h)).
     pass_dir_xy: tuple[float, float] | None = None
@@ -43,12 +48,14 @@ class GateObstacleSpec:
     def __post_init__(self) -> None:
         if self.outer_size_m <= 2.0 * self.frame_thickness_m:
             raise ValueError("frame_thickness_m is too large for outer_size_m.")
-        if self.beam_depth_m <= 0.0 or self.gate_bottom_height_m < 0.0 or self.leg_radius_m < 0.0:
+        if self.beam_depth_m <= 0.0 or min(
+            self.gate_bottom_height_m, self.leg_radius_m, self.leg_inset_m, self.foot_half_length_m
+        ) < 0.0:
             raise ValueError("Gate dimensions must be physically non-negative/positive.")
 
     @property
     def opening_center_w(self) -> tuple[float, float, float]:
-        """3D World ENU center of the clear 80x80 cm gate opening."""
+        """3D World ENU center of the clear 60x60 cm gate opening."""
         return (
             float(self.center_xy[0]),
             float(self.center_xy[1]),
@@ -68,7 +75,7 @@ class GateObstacleSpec:
 
 
 # Default 4-gate clockwise symmetric closed racing loop matching `scene.build_engineering_arena`
-# 2.0 m x 2.0 m square circuit centered at (1.0, 1.0):
+# Dimensions are the `GateObstacleSpec` defaults. 2.0 m x 2.0 m square circuit centered at (1.0, 1.0):
 #   Gate 1 (0.0, 1.0) North +Y -> Gate 2 (1.0, 2.0) East +X
 #   -> Gate 3 (2.0, 1.0) South -Y -> Gate 4 (1.0, 0.0) West -X -> back to Gate 1 (endless laps!)
 DEFAULT_ARENA_GATES: tuple[GateObstacleSpec, ...] = (
@@ -76,44 +83,24 @@ DEFAULT_ARENA_GATES: tuple[GateObstacleSpec, ...] = (
         name="flight_gate_1",
         center_xy=(0.0, 1.0),
         heading_deg=0.0,
-        outer_size_m=1.2,
-        frame_thickness_m=0.2,
-        beam_depth_m=0.05,
-        gate_bottom_height_m=0.3,
-        leg_radius_m=0.045,
         pass_dir_xy=(0.0, 1.0),  # West leg: South -> North (+Y)
     ),
     GateObstacleSpec(
         name="flight_gate_2",
         center_xy=(1.0, 2.0),
         heading_deg=90.0,
-        outer_size_m=1.2,
-        frame_thickness_m=0.2,
-        beam_depth_m=0.05,
-        gate_bottom_height_m=0.3,
-        leg_radius_m=0.045,
         pass_dir_xy=(1.0, 0.0),  # North leg: West -> East (+X)
     ),
     GateObstacleSpec(
         name="flight_gate_3",
         center_xy=(2.0, 1.0),
         heading_deg=180.0,
-        outer_size_m=1.2,
-        frame_thickness_m=0.2,
-        beam_depth_m=0.05,
-        gate_bottom_height_m=0.3,
-        leg_radius_m=0.045,
         pass_dir_xy=(0.0, -1.0),  # East leg: North -> South (-Y)
     ),
     GateObstacleSpec(
         name="flight_gate_4",
         center_xy=(1.0, 0.0),
         heading_deg=270.0,
-        outer_size_m=1.2,
-        frame_thickness_m=0.2,
-        beam_depth_m=0.05,
-        gate_bottom_height_m=0.3,
-        leg_radius_m=0.045,
         pass_dir_xy=(-1.0, 0.0),  # South leg: East -> West (-X) -> loops back to Gate 1!
     ),
 )
@@ -165,8 +152,9 @@ class _CompiledGate:
         self.z_inner_bottom = self.z_bottom + self.border
         self.z_inner_top = self.z_bottom + float(spec.outer_size_m) - self.border
         self.z_top = self.z_bottom + float(spec.outer_size_m)
-        self.leg_x = self.half_outer - 0.5 * self.border
+        self.leg_x = self.half_outer - float(spec.leg_inset_m)
         self.leg_r = float(spec.leg_radius_m)
+        self.foot_half = float(spec.foot_half_length_m)
 
     def check_point(
         self,
@@ -177,7 +165,7 @@ class _CompiledGate:
         drone_radius_xy_m: float,
         drone_half_height_z_m: float,
     ) -> str | None:
-        """Return collided solid part name (`top_beam`, `leg_w`, ...) or `None` if clear."""
+        """Return collided solid part name (`top_beam`, `leg_w`, `foot_w`, ...) or `None` if clear."""
         # Fast vertical reject
         if z > self.z_top + drone_half_height_z_m or z < -drone_half_height_z_m:
             return None
@@ -190,7 +178,7 @@ class _CompiledGate:
 
         # Fast horizontal outer-bound reject
         max_extent_x = self.half_outer + drone_radius_xy_m
-        max_extent_y = max(self.half_depth, self.leg_r) + drone_radius_xy_m
+        max_extent_y = max(self.half_depth, self.leg_r, self.foot_half) + drone_radius_xy_m
         if abs(lx) > max_extent_x or abs(ly) > max_extent_y:
             return None
 
@@ -228,6 +216,14 @@ class _CompiledGate:
             de_x = lx - self.leg_x
             if (de_x * de_x + ly * ly) <= r_sum_sq:
                 return "leg_e"
+            # 3. Feet lying on the floor below the legs
+            if self.foot_half > 0.0 and z <= 2.0 * self.leg_r + drone_half_height_z_m:
+                for name, foot_x in (("foot_w", -self.leg_x), ("foot_e", self.leg_x)):
+                    if _circle_hits_box_2d(
+                        lx, ly, foot_x - self.leg_r, foot_x + self.leg_r,
+                        -self.foot_half, self.foot_half, r_xy_sq,
+                    ):  # fmt: skip
+                        return name
 
         return None
 
@@ -272,7 +268,7 @@ class GateCollisionChecker:
         return GateCollisionResult(collided=False)
 
     def check_point(self, position_w: ArrayLike) -> GateCollisionResult:
-        """Check whether a single drone center position overlaps any solid gate beam or leg."""
+        """Check whether a single drone center position overlaps any solid gate beam, leg or foot."""
         p = np.asarray(position_w, dtype=np.float64)
         return self._check_xyz(float(p[0]), float(p[1]), float(p[2]))
 
@@ -365,7 +361,7 @@ class GateProgressTracker:
         if self.ready_to_land:
             return self.landing_pad_w.copy()
         if not self.gates:
-            return np.array([0.0, 0.0, 0.90], dtype=np.float64)
+            return np.array([0.0, 0.0, 0.60], dtype=np.float64)
         last = self.gates[-1]
         cx, cy, cz = last.opening_center_w
         nx, ny = last.resolved_pass_dir_xy

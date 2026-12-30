@@ -20,6 +20,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from air65sim.core.state import RigidBodyState
+from air65sim.physics.arena import DEFAULT_ARENA, ArenaSpec
 from air65sim.physics.propeller import QuadXMotorLayout
 from air65sim.sensors.camera import CameraFrame, VirtualFPVCamera
 from air65sim.sensors.imu import SensorObservation
@@ -66,7 +67,8 @@ class RendererConfig:
 
     mode: RenderMode = "offscreen"
     render_fps: float = 60.0
-    arena_half_extent_m: float | None = None
+    arena: ArenaSpec = DEFAULT_ARENA
+    show_net: bool = True  # the net on the open west side is planned, not installed yet
     enable_fpv_camera: bool = True
     fpv_camera: FPVCameraConfig = field(default_factory=FPVCameraConfig)
     enable_chase_camera: bool = False
@@ -134,9 +136,9 @@ class Panda3DRenderer:
         self._render_np = NodePath("air65_render_root")
         arena_kwargs: dict[str, Any] = {
             "fog_color": self.config.fpv_camera.sky_color_rgba[:3],
+            "arena": self.config.arena,
+            "show_net": self.config.show_net,
         }
-        if self.config.arena_half_extent_m is not None:
-            arena_kwargs["half_extent_m"] = self.config.arena_half_extent_m
         self._arena_np = build_engineering_arena(self._render_np, **arena_kwargs)
         self._rig = build_air65_airframe(
             self._render_np, self.layout, self.vehicle_cfg, airframe=self.config.airframe

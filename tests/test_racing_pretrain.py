@@ -58,7 +58,8 @@ def test_racing_autopilot_is_faster_and_closer_to_the_gate_centers():
     assert racing["landed"].all() and careful["landed"].all()
     assert racing["tilt"].max() < 31.0
     assert len(racing["error"]) == 4 * N
-    assert racing["error"].mean() < 0.75 * careful["error"].mean()
+    # The careful pilot aims better at these low gates (7 cm) than at the old high ones (10 cm)
+    assert racing["error"].mean() < min(0.08, careful["error"].mean())
     assert np.quantile(racing["error"], 0.95) < 0.13
     assert racing["lap_s"].mean() < careful["lap_s"].mean() - 1.0
 

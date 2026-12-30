@@ -48,6 +48,23 @@ python scripts/run_viewer.py --airframe procedural
 - **Update it:** ask Claude for the design's mesh export (JSON) in the chat that made it, then run
   `python scripts/import_cad_airframe.py whoop.json`.
 
+## The flying room
+
+The simulator flies in a copy of the real room: 7 m x 4.5 m, with the black office wall, the rolling
+door, the pipes and the planned net. The four gates are the real ones: 1 m x 1 m of 1 inch PVC pipe
+and cardboard, a 60 cm opening, bottom edge 10 cm above the floor. Touching a wall, the net or the
+pipes ends the flight.
+
+- **Sizes:** `src/air65sim/physics/arena.py` and `physics/obstacles.py`. Heights in the room are
+  estimates from photos; measure them before you rely on them.
+- **Light:** the viewer shows ray-traced light and worn surfaces. `--plain-light` shows the simple
+  scene instead. Policies always see the simple scene, in training and in the viewer.
+- **After changing the room, the gates or the lamps**, compute the light again (2 minutes on a CPU):
+
+```bash
+python scripts/bake_room_light.py
+```
+
 ## Training the gate race
 
 The policy sees only the 240p gate detector and MAVLink telemetry. First it imitates a scripted
@@ -65,6 +82,9 @@ python -m air65sim.rl.train_visual --task gate_race --timesteps 100000 --learnin
 python scripts/run_viewer.py --policy experiments/checkpoints/<checkpoint>.zip
 ```
 
+The results below come from the previous arena (1.2 m gates with an 80 cm opening, no walls). Policies
+have to be trained again for the room and the smaller gates.
+
 Results from scratch over 240 evaluation laps per seed, without domain randomization, link
 latency or analog video noise:
 
@@ -80,7 +100,7 @@ Keep each checkpoint next to its `_vecnormalize.pkl` file.
 `racing_pretrain` imitates a racing pilot instead of the careful one: the Air65 II Racing flies one
 banked turn through all four gates at up to 30° of lean, with the nose locked on the gate centers.
 The autopilot itself needs about 6 s per lap instead of 7.5 s and passes the gates 7 cm off center
-instead of 10 cm. Camera (30° up-tilt, 128° horizontal) and rewards are in
+instead of 10 cm (7 cm for both with the new, lower gates). Camera (30° up-tilt, 128° horizontal) and rewards are in
 `configs/rl/racing_pretrain.yaml`; use the same file for the PPO run afterwards.
 
 ```bash

@@ -42,6 +42,7 @@ if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
 from air65sim.core import RigidBodyState, SimulationCore
+from air65sim.physics.arena import DEFAULT_ARENA
 from air65sim.physics.obstacles import DEFAULT_ARENA_GATES, GateCollisionChecker, GateProgressTracker
 from air65sim.physics.quaternion import quat_from_euler_xyz, quat_to_euler_xyz, quat_to_rotation_matrix
 from air65sim.utils.config import load_vehicle_config
@@ -175,7 +176,7 @@ class _RLPolicyDriver:
             self.frame_stack = max(1, int(img_shape[0]) // 3)
             self.img_h = int(img_shape[1])
             self.img_w = int(img_shape[2])
-            self.target_pos = np.array([0.0, 0.0, 0.90], dtype=np.float64)
+            self.target_pos = np.array([0.0, 0.0, 0.60], dtype=np.float64)
             self.target_yaw_rad: float | None = math.pi / 2.0
             self.policy_dt_s = 0.05
             self.hud_label = "VISUAL-RL"
@@ -184,7 +185,7 @@ class _RLPolicyDriver:
             self.frame_stack = 1
             self.img_h = 240
             self.img_w = 320
-            self.target_pos = np.array([0.0, 0.0, 0.90], dtype=np.float64)
+            self.target_pos = np.array([0.0, 0.0, 0.60], dtype=np.float64)
             self.target_yaw_rad = math.pi / 2.0
             self.policy_dt_s = 0.05
             self.hud_label = "GATE-DET 240P"
@@ -193,7 +194,7 @@ class _RLPolicyDriver:
             self.frame_stack = 1
             self.img_h = 240
             self.img_w = 320
-            self.target_pos = np.array([0.0, 0.0, 0.90], dtype=np.float64)
+            self.target_pos = np.array([0.0, 0.0, 0.60], dtype=np.float64)
             self.target_yaw_rad = math.pi / 2.0
             self.policy_dt_s = 0.05
             self.hud_label = "KALMAN 240P"
@@ -202,7 +203,7 @@ class _RLPolicyDriver:
             self.frame_stack = 1
             self.img_h = 240
             self.img_w = 320
-            self.target_pos = np.array([0.0, 0.0, 0.90], dtype=np.float64)
+            self.target_pos = np.array([0.0, 0.0, 0.60], dtype=np.float64)
             self.target_yaw_rad = math.pi / 2.0
             self.policy_dt_s = 0.05
             self.hud_label = "MAVLINK-RL"
@@ -647,6 +648,7 @@ def launch_viewer(
     fpv_hfov_deg: float = 125.0,
     camera_tilt_override_deg: float | None = None,
     spawn_area_m: tuple[float, float, float, float] | None = None,
+    realistic: bool = True,
 ) -> int:
     """Launch the interactive Panda3D Engineering Cockpit window."""
     ckpt_watch_dir = _PROJECT_ROOT / "experiments" / "checkpoints"
@@ -678,6 +680,7 @@ def launch_viewer(
         BitMask32,
         CardMaker,
         LPoint3f,
+        PandaNode,
         SamplerState,
         Texture,
         TransparencyAttrib,
@@ -761,7 +764,7 @@ def launch_viewer(
             self._watch_flash_until: float = 0.0
 
             # Build sleek ENU test-lab arena & high-detail Air65 II rig
-            # (uses scene.py's configured default half_extent_m & gate geometry)
+            # (uses scene.py's default room & gate geometry)
             self.arena_np = build_engineering_arena(self.render, enable_fog=True)
             self.rig = build_air65_airframe(
                 self.render, self.sim.motor_layout, veh_cfg, airframe=airframe
@@ -778,6 +781,25 @@ def launch_viewer(
                     people_camera=self.cam.node(),
                     policy_mask=BitMask32.bit(1),
                 )
+
+            # People see the ray-traced room; the AI camera keeps the plain one it was trained in
+            self.room: Any = None
+            self._drone_light: Any = None
+            if realistic:
+                from air65sim.visualization.realistic_room import DroneLight, RealisticRoom
+
+                policy_mask = BitMask32.bit(1)
+                people_mask = PandaNode.getAllCameraMask() & ~policy_mask
+                self.cam.node().setCameraMask(people_mask)
+                self.arena_np.hide(people_mask)
+                self.room = RealisticRoom(self.render)
+                self.room.root_np.hide(policy_mask)
+                self.setBackgroundColor(0.16, 0.17, 0.18, 1.0)
+                shared_rig = policy_view_rig is self.rig and (
+                    rl_driver is not None and rl_driver.uses_fpv_camera
+                )
+                if not shared_rig:
+                    self._drone_light = DroneLight(self.render, self.rig.root_np)
 
             # Visual translucent cyan target hover ring (visible to human viewer, hidden from AI FPV camera!)
             self._target_ring_np: Any = None
@@ -1125,9 +1147,7 @@ def launch_viewer(
             rot = quat_to_rotation_matrix(state.quaternion_wb)
             if float(rot[2, 2]) < 0.25:
                 return "excessive_tilt", None
-            max_xy = 3.60 if (self.rl_driver is not None and self.rl_driver.uses_ecosystem_links) else 4.0
-            max_z = 3.00 if (self.rl_driver is not None and self.rl_driver.uses_ecosystem_links) else 4.0
-            if abs(float(p[0])) > max_xy or abs(float(p[1])) > max_xy or float(p[2]) > max_z:
+            if not DEFAULT_ARENA.contains(p):
                 return "out_of_bounds", None
             hit = (
                 self._gate_collider.check_segment(prev_position_w, p)
@@ -1442,7 +1462,7 @@ def launch_viewer(
                 )
                 self.camera.lookAt(LPoint3f(float(p[0]), float(p[1]), float(p[2]) + 0.01))
             elif mode == "GROUND_SPOTTER":
-                self.camera.setPos(-2.35, -2.15, 2.20)
+                self.camera.setPos(-2.30, -1.05, 1.75)  # inside the room, next to the net
                 self.camera.lookAt(
                     LPoint3f(
                         0.45 * float(p[0]) + 0.55 * 1.0,
@@ -1450,6 +1470,11 @@ def launch_viewer(
                         0.45 * float(p[2]) + 0.55 * 0.85,
                     )
                 )
+
+            if self.room is not None:
+                self.room.update(self.camera.getPos(self.render), p)
+                if self._drone_light is not None:
+                    self._drone_light.update(self.room.light_at(p))
 
             self.frame_count += 1
             if self.max_frames is not None and self.frame_count >= self.max_frames:
@@ -1542,6 +1567,11 @@ def main(argv: list[str] | None = None) -> int:
         default="cad",
         help="Drone model to show. RL policies always see the procedural one they trained with.",
     )
+    parser.add_argument(
+        "--plain-light",
+        action="store_true",
+        help="Show the simple scene that the AI camera sees instead of the ray-traced room.",
+    )
     parser.add_argument("--max-frames", type=int, default=None)
     parser.add_argument("--screenshot", type=Path, default=None)
     parser.add_argument("--offscreen", action="store_true")
@@ -1562,7 +1592,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help=(
             "RL policy only: each episode starts on the floor at a random spot inside this area (meters, "
-            "world frame), then takes off. Example: --spawn-area -1.5 1.5 -1.5 1.5"
+            "world frame), then takes off. Example: --spawn-area -1.5 0.5 -1 0.5"
         ),
     )
     args = parser.parse_args(argv)
@@ -1570,6 +1600,11 @@ def main(argv: list[str] | None = None) -> int:
         x0, x1, y0, y1 = args.spawn_area
         if x0 > x1 or y0 > y1:
             parser.error("--spawn-area needs XMIN<=XMAX and YMIN<=YMAX")
+        fx0, fx1, fy0, fy1 = DEFAULT_ARENA.flight_bounds()
+        if x0 < fx0 or x1 > fx1 or y0 < fy0 or y1 > fy1:
+            parser.error(
+                f"--spawn-area must lie inside the room: x {fx0:.2f}..{fx1:.2f}, y {fy0:.2f}..{fy1:.2f}"
+            )
         args.spawn_area = tuple(args.spawn_area)
 
     fpv_hfov_deg = 125.0
@@ -1609,6 +1644,7 @@ def main(argv: list[str] | None = None) -> int:
         screenshot_path=args.screenshot,
         offscreen=args.offscreen,
         airframe=args.airframe,
+        realistic=not args.plain_light,
         fpv_hfov_deg=fpv_hfov_deg,
         camera_tilt_override_deg=camera_tilt_override_deg,
         spawn_area_m=args.spawn_area,

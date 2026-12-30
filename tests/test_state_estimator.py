@@ -76,7 +76,7 @@ def test_jacobian_matches_finite_differences():
 
 
 def test_repeated_corners_pull_a_wrong_start_to_the_true_place():
-    truth = np.array([0.05, 0.10, 0.85])
+    truth = np.array([0.05, 0.10, 0.55])
     kf = make_filter()
     start(kf, truth + [0.10, -0.12, 0.06], position_std=(0.15, 0.15, 0.10))
     for _ in range(15):

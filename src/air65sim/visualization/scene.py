@@ -1,21 +1,19 @@
 """Panda3D World ENU engineering arena scene builder (Phase 5, aesthetic polish).
 
-Builds a sleek modern robotics/FPV flight-lab arena in World ENU (+X East, +Y North, +Z Up):
-- Low-contrast slate-and-charcoal checkerboard test-lab floor at `z = 0` with
-  subtle safety boundary markers so the drone silhouette pops cleanly.
-- Compact ENU origin coordinate axes gizmo (+X Coral, +Y Emerald, +Z Cyan).
+Builds the real flying room in World ENU (+X East, +Y North, +Z Up):
+- 7 m x 4.5 m cement floor, walls, ceiling, pipes and the planned net (`visualization/room.py`).
 - Three-point inspired ambient + key sun + cool rim lighting and optional horizon fog.
-- Two square FPV flight gates (picture-frame obstacles) mounted on support legs,
-  placed one after another along +Y from the origin (`gate_distances_m`),
-  matching the hand-drawn 120 cm x 120 cm outer / 20 cm thick frame / 80 cm
-  opening spec.
+- Four square FPV flight gates standing on PVC feet: 100 cm x 100 cm outer, 20 cm wide cardboard
+  border, 60 cm opening, bottom edge 10 cm above the floor.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from air65sim.physics.arena import DEFAULT_ARENA, PVC_COLOR, ArenaSpec
 from air65sim.visualization.procedural_air65 import _build_box_geom, _build_cylinder_geom
+from air65sim.visualization.room import build_room
 
 
 def _build_flight_gate(
@@ -23,21 +21,23 @@ def _build_flight_gate(
     *,
     center_xy: tuple[float, float] = (0.0, 2.0),
     heading_deg: float = 0.0,
-    outer_size_m: float = 1.2,
+    outer_size_m: float = 1.0,
     frame_thickness_m: float = 0.2,
     beam_depth_m: float = 0.05,
-    gate_bottom_height_m: float = 0.3,
+    gate_bottom_height_m: float = 0.1,
     frame_color: tuple[float, float, float, float] = (0.22, 0.74, 0.97, 1.0),
-    leg_color: tuple[float, float, float, float] = (0.26, 0.31, 0.39, 1.0),
-    leg_radius_m: float = 0.045,
+    leg_color: tuple[float, float, float, float] = (*PVC_COLOR, 1.0),
+    leg_radius_m: float = 0.02,
+    leg_inset_m: float = 0.02,
+    foot_half_length_m: float = 0.3,
     name_prefix: str = "flight_gate",
 ) -> Any:
     """Build a square picture-frame FPV gate standing on two ground legs.
 
-    Matches the hand-sketched spec: a 120 cm x 120 cm outer square frame,
-    20 cm thick border on all four sides (so an 80 cm x 80 cm clear
-    opening), standing with its bottom edge `gate_bottom_height_m` above
-    the floor, held up by two vertical legs planted at z = 0.
+    Matches `physics.obstacles.GateObstacleSpec` and the real gate of 1 inch PVC pipe and
+    cardboard: a 100 cm x 100 cm outer square, 20 cm wide border on all four sides (so a
+    60 cm x 60 cm clear opening), standing with its bottom edge `gate_bottom_height_m` above
+    the floor on two legs whose feet lie on the floor.
 
     The whole gate is built in a local frame centered on its own vertical
     axis, then placed at `center_xy` and rotated by `heading_deg` around Z
@@ -91,8 +91,8 @@ def _build_flight_gate(
     # Two support legs rising from z = 0 to the frame's bottom corners.
     # (_build_cylinder_geom is vertically centered at z = 0, so place center at 0.5 * height.)
     for leg_name, leg_x in (
-        (f"{name_prefix}_leg_w", -outer / 2.0 + border / 2.0),
-        (f"{name_prefix}_leg_e", outer / 2.0 - border / 2.0),
+        (f"{name_prefix}_leg_w", -outer / 2.0 + leg_inset_m),
+        (f"{name_prefix}_leg_e", outer / 2.0 - leg_inset_m),
     ):
         leg = gate_np.attachNewNode(
             _build_cylinder_geom(
@@ -104,6 +104,17 @@ def _build_flight_gate(
             )
         )
         leg.setPos(leg_x, 0.0, 0.5 * frame_bottom_z)
+        foot = gate_np.attachNewNode(
+            _build_cylinder_geom(
+                leg_name.replace("_leg_", "_foot_"),
+                radius=leg_radius_m,
+                height=2.0 * foot_half_length_m,
+                color=leg_color,
+                segments=16,
+            )
+        )
+        foot.setPos(leg_x, 0.0, leg_radius_m)
+        foot.setP(90.0)
 
     return gate_np
 
@@ -111,7 +122,9 @@ def _build_flight_gate(
 def build_engineering_arena(
     render_np: Any,
     *,
-    half_extent_m: float = 4.0,
+    arena: ArenaSpec = DEFAULT_ARENA,
+    show_net: bool = True,
+    flatten: bool = True,
     enable_fog: bool = True,
     fog_color: tuple[float, float, float] = (0.11, 0.15, 0.22),
     enable_flight_gate: bool = True,
@@ -120,11 +133,11 @@ def build_engineering_arena(
     gate_distances_m: tuple[float, ...] = (1.0, 2.0, 1.0, 0.0),
     gate_headings_deg: tuple[float, ...] = (0.0, 90.0, 180.0, 270.0),
     gate_x_offsets_m: tuple[float, ...] = (0.0, 1.0, 2.0, 1.0),
-    gate_outer_size_m: float = 1.2,
+    gate_outer_size_m: float = 1.0,
     gate_frame_thickness_m: float = 0.2,
-    gate_bottom_height_m: float = 0.3,
+    gate_bottom_height_m: float = 0.1,
 ) -> Any:
-    """Attach modern ENU robotics-lab flight arena, lighting, and landmarks to `render_np`."""
+    """Attach the real flying room, its lighting, and the four race gates to `render_np`."""
     from panda3d.core import AmbientLight, DirectionalLight, Fog, LVector3f
 
     arena_np = render_np.attachNewNode("engineering_arena")
@@ -153,67 +166,10 @@ def build_engineering_arena(
         fog.setExpDensity(0.032)
         render_np.setFog(fog)
 
-    # Sleek modern dark-slate test-lab floor tiles at z = 0 (0.5 m x 0.5 m,
-    # finer than the original 1 m tiles so a small 5 m x 5 m arena still
-    # gets an even checkerboard with no leftover sliver at the edges)
-    tile_size = 0.5
-    n_half = max(1, int(round(half_extent_m / tile_size)))
-    c_light = (0.20, 0.24, 0.30, 1.0)
-    c_dark = (0.14, 0.17, 0.22, 1.0)
-    c_border = (0.22, 0.65, 0.85, 1.0)
+    build_room(arena_np, arena, show_net=show_net, flatten=flatten)
 
-    tiles_root = arena_np.attachNewNode("ground_tiles")
-    for ix in range(-n_half, n_half):
-        for iy in range(-n_half, n_half):
-            color = c_light if ((ix + iy) % 2 == 0) else c_dark
-            tile = tiles_root.attachNewNode(
-                _build_box_geom(f"tile_{ix}_{iy}", tile_size - 0.012, tile_size - 0.012, 0.01, color)
-            )
-            tile.setPos((ix + 0.5) * tile_size, (iy + 0.5) * tile_size, -0.005)
-
-    # Subtle cyan perimeter frame marking arena boundary
-    arena_r = min(4.0, float(half_extent_m) - 0.5)
-    for name, pos, size in (
-        ("bound_n", (0.0, arena_r, 0.003), (2.0 * arena_r, 0.035, 0.006)),
-        ("bound_s", (0.0, -arena_r, 0.003), (2.0 * arena_r, 0.035, 0.006)),
-        ("bound_e", (arena_r, 0.0, 0.003), (0.035, 2.0 * arena_r, 0.006)),
-        ("bound_w", (-arena_r, 0.0, 0.003), (0.035, 2.0 * arena_r, 0.006)),
-    ):
-        b_np = tiles_root.attachNewNode(_build_box_geom(name, *size, c_border))
-        b_np.setPos(*pos)
-
-    # Launch pad ring centered at (0, 0, 0)
-    pad = tiles_root.attachNewNode(
-        _build_cylinder_geom(
-            "launch_pad_ring",
-            radius=0.35,
-            height=0.006,
-            color=(0.18, 0.78, 0.52, 1.0),
-            segments=32,
-            hollow_inner_radius=0.31,
-        )
-    )
-    pad.setPos(0.0, 0.0, 0.003)
-    tiles_root.flattenStrong()
-
-    # Compact ENU origin gizmo (unobtrusive beneath hovering drone)
-    axes_np = arena_np.attachNewNode("enu_axes_gizmo")
-    x_bar = axes_np.attachNewNode(_build_box_geom("axis_east_x", 0.45, 0.012, 0.012, (0.94, 0.27, 0.27, 1.0)))
-    x_bar.setPos(0.225, 0.0, 0.008)
-    y_bar = axes_np.attachNewNode(_build_box_geom("axis_north_y", 0.012, 0.45, 0.012, (0.13, 0.77, 0.37, 1.0)))
-    y_bar.setPos(0.0, 0.225, 0.008)
-    z_bar = axes_np.attachNewNode(_build_box_geom("axis_up_z", 0.012, 0.012, 0.22, (0.22, 0.74, 0.97, 1.0)))
-    z_bar.setPos(0.0, 0.0, 0.11)
-
-    # Two square FPV flight gates (picture-frame obstacles), matching the
-    # hand-drawn spec: 120 cm outer x 120 cm outer, 20 cm thick border,
-    # 80 cm clear opening, each standing on two legs with its bottom edge
-    # 30 cm above the floor. Placed one after another along +Y from the
-    # origin, per `gate_distances_m`, and each rotated per `gate_headings_deg`
-    # so gate 2 stands perpendicular (90 deg) to gate 1 instead of parallel.
-    # Gate 2 is also shifted right (`gate_x_offsets_m`) so it lines up with
-    # gate 1's own right-hand leg rather than sitting centered behind it --
-    # the course turns a corner, like "__|", instead of running straight.
+    # Four square FPV flight gates (picture-frame obstacles) with the geometry of
+    # `physics.obstacles.DEFAULT_ARENA_GATES`, each rotated per `gate_headings_deg`.
     if enable_flight_gate:
         headings = list(gate_headings_deg)
         x_offsets = list(gate_x_offsets_m)

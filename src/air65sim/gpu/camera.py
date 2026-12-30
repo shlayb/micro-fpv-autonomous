@@ -21,6 +21,21 @@ from numpy.typing import NDArray
 
 from air65sim.gpu.device import run_sharded
 from air65sim.perception.gate_detector import HSVGateDetectorConfig
+from air65sim.physics.arena import (
+    CEILING_COLOR,
+    DEFAULT_ARENA,
+    FLOOR_COLOR,
+    GLASS_COLOR,
+    OFFICE_WALL_COLOR,
+    OFFICE_WALL_HEIGHT_M,
+    PVC_COLOR,
+    WALL_COLOR,
+    WINDOW_CENTERS_X_M,
+    WINDOW_HEIGHT_M,
+    WINDOW_SILL_M,
+    WINDOW_WIDTH_M,
+    ArenaSpec,
+)
 from air65sim.physics.obstacles import GateObstacleSpec
 from air65sim.physics.propeller import QuadXMotorLayout
 from air65sim.sensors.camera import FPVCameraConfig
@@ -29,24 +44,33 @@ wp.set_module_options({"enable_backward": False})
 
 # Colors and lights of visualization/scene.py
 _FRAME_COLOR = wp.constant(wp.vec3f(0.22, 0.74, 0.97))
-_BORDER_COLOR = wp.constant(wp.vec3f(0.22, 0.65, 0.85))
 _AMBIENT = wp.constant(wp.vec3f(0.40, 0.44, 0.50))
 _SUN_COLOR = wp.constant(wp.vec3f(0.92, 0.90, 0.86))
 _RIM_COLOR = wp.constant(wp.vec3f(0.28, 0.38, 0.52))
 _SUN_DIR = (-1.2, -1.6, -2.8)
 _RIM_DIR = (1.5, 1.2, -1.0)
 _FOG_DENSITY = 0.032
-_ARENA_BORDER_M = 3.5
 # Upper outer edge of the duct ring of visualization/procedural_air65.py, relative to its motor
 _DUCT_RADIUS_M, _DUCT_BOTTOM_M, _DUCT_TOP_M = 0.0172, -0.0044, 0.0043
 _DUCT_INNER_RADIUS_M = 0.01655
 _DUCT_COLOR = wp.constant(wp.vec3f(0.31, 0.72, 0.99))
 _DUCT_ALPHA = 0.66
-# Backgrounds behind the rim that are never gate colored themselves
-_FLOOR_COLOR = wp.constant(wp.vec3f(0.17, 0.205, 0.26))
-_LEG_COLOR = wp.constant(wp.vec3f(0.26, 0.31, 0.39))
+# Backgrounds behind the rim that are never gate colored themselves. Pipes, beams, the lamp, the
+# door and the net are left out: they hardly change the blended color.
+_FLOOR_COLOR = wp.constant(wp.vec3f(*FLOOR_COLOR))
+_CEILING_COLOR = wp.constant(wp.vec3f(*CEILING_COLOR))
+_WALL_COLOR = wp.constant(wp.vec3f(*WALL_COLOR))
+_OFFICE_COLOR = wp.constant(wp.vec3f(*OFFICE_WALL_COLOR))
+_GLASS_COLOR = wp.constant(wp.vec3f(*GLASS_COLOR))
+_LEG_COLOR = wp.constant(wp.vec3f(*PVC_COLOR))
+_OFFICE_HEIGHT = float(OFFICE_WALL_HEIGHT_M)
+_WINDOW_X = wp.constant(wp.vec2f(*WINDOW_CENTERS_X_M))
+_WINDOW_HALF_W, _WINDOW_LO = 0.5 * WINDOW_WIDTH_M, float(WINDOW_SILL_M)
+_WINDOW_HI = WINDOW_SILL_M + WINDOW_HEIGHT_M
 
-GATE_FIELDS = 9  # x, y, cos(heading), sin(heading), half outer, border, half depth, bottom z, leg r
+# x, y, cos(heading), sin(heading), half outer, border, half depth, bottom z, leg r, leg inset,
+# half foot length
+GATE_FIELDS = 11
 
 
 @wp.struct
@@ -61,6 +85,8 @@ class _Scene:
     sky: wp.vec3f
     sun_dir: wp.vec3f
     rim_dir: wp.vec3f
+    room_lo: wp.vec3f
+    room_hi: wp.vec3f
     hsv_lo: wp.vec3f
     hsv_hi: wp.vec3f
 
@@ -68,7 +94,7 @@ class _Scene:
 @wp.struct
 class _Hit:
     t: wp.float32
-    kind: wp.int32  # 0 none, 1 frame color, 2 arena border color, 3 other (never gate colored)
+    kind: wp.int32  # 0 none, 1 frame color, 3 other (never gate colored)
     normal: wp.vec3f
 
 
@@ -155,6 +181,22 @@ def _cast_leg(
 
 
 @wp.func
+def _room_color(p: wp.vec3f, axis: wp.int32, d: wp.vec3f) -> wp.vec3f:
+    """Surface color of the room at `p`, where a ray along `d` leaves it through `axis`."""
+    if axis == 2:
+        if d[2] < 0.0:
+            return wp.vec3f(_FLOOR_COLOR)
+        return wp.vec3f(_CEILING_COLOR)
+    if axis == 1 and d[1] < 0.0 and p[2] < _OFFICE_HEIGHT:
+        if p[2] > _WINDOW_LO and p[2] < _WINDOW_HI:
+            offset = wp.min(wp.abs(p[0] - _WINDOW_X[0]), wp.abs(p[0] - _WINDOW_X[1]))
+            if offset < _WINDOW_HALF_W:
+                return wp.vec3f(_GLASS_COLOR)
+        return wp.vec3f(_OFFICE_COLOR)
+    return wp.vec3f(_WALL_COLOR)
+
+
+@wp.func
 def _is_gate_colored(rgb: wp.vec3f, scene: _Scene) -> wp.bool:
     """OpenCV 8-bit `cvtColor(RGB2HSV)` followed by `inRange`; `rgb` holds integers 0..255."""
     v = wp.max(rgb[0], wp.max(rgb[1], rgb[2]))
@@ -232,9 +274,11 @@ def _render_gate_masks(
         depth = gates[env, g, 6]
         bottom = gates[env, g, 7]
         leg = gates[env, g, 8]
+        leg_x = half - gates[env, g, 9]
+        foot = gates[env, g, 10]
         top = bottom + 2.0 * half
         inner = half - border
-        reach = wp.max(depth, leg)
+        reach = wp.max(depth, wp.max(leg, foot))
         around = _box_entry(lo_, inv, wp.vec3f(-half, -reach, 0.0), wp.vec3f(half, reach, top))
         if around[0] == -1.0 or around[0] > hit.t:
             continue
@@ -257,37 +301,42 @@ def _render_gate_masks(
             wp.vec3f(inner, -depth, bottom + border), wp.vec3f(half, depth, top - border),
             scene.near, 1,
         )  # fmt: skip
-        hit = _cast_leg(hit, lo_, ld, -(half - 0.5 * border), leg, bottom, scene.near)
-        hit = _cast_leg(hit, lo_, ld, half - 0.5 * border, leg, bottom, scene.near)
+        hit = _cast_leg(hit, lo_, ld, -leg_x, leg, bottom, scene.near)
+        hit = _cast_leg(hit, lo_, ld, leg_x, leg, bottom, scene.near)
+        if foot > 0.0:
+            hit = _cast_box(
+                hit, lo_, ld, inv,
+                wp.vec3f(-leg_x - leg, -foot, 0.0), wp.vec3f(-leg_x + leg, foot, 2.0 * leg),
+                scene.near, 3,
+            )  # fmt: skip
+            hit = _cast_box(
+                hit, lo_, ld, inv,
+                wp.vec3f(leg_x - leg, -foot, 0.0), wp.vec3f(leg_x + leg, foot, 2.0 * leg),
+                scene.near, 3,
+            )  # fmt: skip
         if hit.t < before:
             n = hit.normal
             hit.normal = wp.vec3f(c * n[0] - s * n[1], s * n[0] + c * n[1], n[2])
 
-    # Thin gate-colored scene details: the vertical axis marker and the arena border strips
-    inv_d = _safe_inverse(d)
-    hit = _cast_box(
-        hit, o, d, inv_d,
-        wp.vec3f(-0.006, -0.006, 0.0), wp.vec3f(0.006, 0.006, 0.22), scene.near, 1,
-    )  # fmt: skip
-    r = wp.float32(_ARENA_BORDER_M)
-    w = 0.0175
-    if d[2] < 0.0:
-        hit = _cast_box(hit, o, d, inv_d, wp.vec3f(-r, r - w, 0.0), wp.vec3f(r, r + w, 0.006), scene.near, 2)
-        hit = _cast_box(hit, o, d, inv_d, wp.vec3f(-r, -r - w, 0.0), wp.vec3f(r, -r + w, 0.006), scene.near, 2)
-        hit = _cast_box(hit, o, d, inv_d, wp.vec3f(r - w, -r, 0.0), wp.vec3f(r + w, r, 0.006), scene.near, 2)
-        hit = _cast_box(hit, o, d, inv_d, wp.vec3f(-r - w, -r, 0.0), wp.vec3f(-r + w, r, 0.006), scene.near, 2)
-
     value = wp.uint8(0)
-    if hit.kind == 1 or hit.kind == 2 or duct == wp.uint8(2):
+    if hit.kind == 1 or duct == wp.uint8(2):
         base = wp.vec3f(_FRAME_COLOR)
-        if hit.kind == 2:
-            base = wp.vec3f(_BORDER_COLOR)
-        elif hit.kind == 3:
+        if hit.kind == 3:
             base = wp.vec3f(_LEG_COLOR)
-        elif hit.kind == 0 and d[2] < 0.0:
-            base = wp.vec3f(_FLOOR_COLOR)
-            hit.t = -o[2] / d[2]
-            hit.normal = wp.vec3f(0.0, 0.0, 1.0)
+        elif hit.kind == 0:
+            inv_d = _safe_inverse(d)
+            far = wp.max(
+                wp.cw_mul(scene.room_lo - o, inv_d), wp.cw_mul(scene.room_hi - o, inv_d)
+            )
+            axis = 2
+            if far[0] < far[1] and far[0] < far[2]:
+                axis = 0
+            elif far[1] < far[2]:
+                axis = 1
+            if axis != 0 or d[0] > 0.0:  # the west side is open: nothing but fog behind the net
+                hit.t = far[axis]
+                hit.normal = _axis_normal(float(axis), d)
+                base = _room_color(o + d * hit.t, axis, d)
         lit = wp.min(wp.cw_mul(base, _light(hit.normal, scene)), wp.vec3f(1.0, 1.0, 1.0))
         fog = wp.exp(-_FOG_DENSITY * hit.t)
         color = lit * fog + scene.sky * (1.0 - fog)
@@ -369,6 +418,8 @@ def pack_gates(gates: tuple[GateObstacleSpec, ...]) -> NDArray[np.float64]:
                 0.5 * g.beam_depth_m,
                 g.gate_bottom_height_m,
                 g.leg_radius_m,
+                g.leg_inset_m,
+                g.foot_half_length_m,
             )
             for g in gates
         ],
@@ -387,6 +438,7 @@ class GateMaskCamera:
         *,
         device: str,
         seed: int = 0,
+        arena: ArenaSpec = DEFAULT_ARENA,
     ) -> None:
         self.device = device
         tilt = math.radians(camera.tilt_deg)
@@ -398,6 +450,8 @@ class GateMaskCamera:
         scene.near = camera.near_clip_m
         scene.sky = _to_vec3(camera.sky_color_rgba)
         scene.sun_dir, scene.rim_dir = _unit(_SUN_DIR), _unit(_RIM_DIR)
+        scene.room_lo = wp.vec3f(arena.x_min_m, arena.y_min_m, 0.0)
+        scene.room_hi = wp.vec3f(arena.x_max_m, arena.y_max_m, arena.ceiling_m)
         scene.hsv_lo, scene.hsv_hi = _to_vec3(detector.hsv_lower), _to_vec3(detector.hsv_upper)
         self._scene = scene
         self._seed = int(seed)
