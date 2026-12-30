@@ -39,11 +39,11 @@ void main() {
 
 _COMMON = """#version 130
 uniform vec3 eye;
+uniform sampler3D grain;  // random values, so that noise costs one look-up instead of 8 hashes
 float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float noise(vec3 x) {
     vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
-               mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+    return textureLod(grain, (i + f + 0.5) / 64.0, 0.0).r;
 }
 float fbm(vec3 p) { float s = 0.0, a = 0.5; for (int k = 0; k < 5; k++) { s += a * noise(p); p = p * 2.03 + 7.1; a *= 0.5; } return s / 0.97; }
 vec3 develop(vec3 c) {  // exposure, filmic curve, display gamma
@@ -228,7 +228,9 @@ class RealisticRoom:
             GeomVertexData,
             GeomVertexFormat,
             InternalName,
+            SamplerState,
             Shader,
+            Texture,
             TransparencyAttrib,
         )
 
@@ -269,6 +271,15 @@ class RealisticRoom:
         self.root_np.setLightOff()
         self.root_np.setFogOff()
         self.root_np.setShader(Shader.make(Shader.SL_GLSL, _VERTEX, _FRAGMENT))
+        grain = Texture("grain")
+        grain.setup3dTexture(64, 64, 64, Texture.TUnsignedByte, Texture.FLuminance)
+        values = np.random.default_rng(3).integers(0, 256, 64**3, dtype=np.uint8)
+        grain.setRamImage(values.tobytes())
+        grain.setMinfilter(SamplerState.FTLinear)
+        grain.setMagfilter(SamplerState.FTLinear)
+        for wrap in (grain.setWrapU, grain.setWrapV, grain.setWrapW):
+            wrap(SamplerState.WMRepeat)
+        self.root_np.setShaderInput("grain", grain)
         self.root_np.setShaderInput("eye", (0.0, 0.0, 1.0))
         self.root_np.setShaderInput("drone", (0.0, 0.0, 1.0))
         if show_net:

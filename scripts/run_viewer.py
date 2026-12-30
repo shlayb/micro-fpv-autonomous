@@ -30,6 +30,7 @@ import math
 import pickle
 import sys
 import time
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
@@ -532,7 +533,36 @@ class _RLPolicyDriver:
         max_roll_pitch_slew_per_s: float = 3.2,
         max_yaw_slew_per_s: float = 4.0,
     ) -> tuple[np.ndarray, Any]:
-        """Predict from MAVLink+FPV receivers and step sim strictly through Virtual RC 100 Hz."""
+        """One 50 ms policy step at once (see `ecosystem_steps`)."""
+        steps = self.ecosystem_steps(
+            sim,
+            rig=rig,
+            fpv_sensor=fpv_sensor,
+            max_throttle_slew_per_s=max_throttle_slew_per_s,
+            max_roll_pitch_slew_per_s=max_roll_pitch_slew_per_s,
+            max_yaw_slew_per_s=max_yaw_slew_per_s,
+        )
+        while True:
+            try:
+                next(steps)
+            except StopIteration as done:
+                return done.value
+
+    def ecosystem_steps(
+        self,
+        sim: SimulationCore,
+        *,
+        rig: Any,
+        fpv_sensor: Any = None,
+        max_throttle_slew_per_s: float = 1.6,
+        max_roll_pitch_slew_per_s: float = 3.2,
+        max_yaw_slew_per_s: float = 4.0,
+    ) -> Generator[RigidBodyState, None, tuple[np.ndarray, Any]]:
+        """Predict from MAVLink+FPV receivers and step sim strictly through Virtual RC 100 Hz.
+
+        Yields the drone's state after each 10 ms of flight, so that the viewer can show the
+        motion between two policy steps; returns `(action, last step result)` after 50 ms.
+        """
         action_raw, _ = self.model.predict(self._last_obs, deterministic=self.deterministic)
         action = np.clip(np.asarray(action_raw, dtype=np.float64), -1.0, 1.0)
         # Apply identical physical RC stick slew-rate limits as VirtualEcosystemGymEnv
@@ -561,7 +591,7 @@ class _RLPolicyDriver:
         n_sub = 5  # 5 x 10 ms = 50 ms (20 Hz policy, 100 Hz RC TX)
         sub_dt = self.policy_dt_s / n_sub
         last_step_res: Any = None
-        for _ in range(n_sub):
+        for k in range(n_sub):
             t_before = sim.clock.time_s
             self.rc_tx.step(t_before)
             rc_out = self.rc_rx.poll(t_before)
@@ -574,9 +604,11 @@ class _RLPolicyDriver:
             t_now = last_step_res.state.time_s
             self._publish_fc_telemetry(sim, t_now, rc_out)
             self.mavlink_rx.poll(t_now)
+            rig.update_from_state(last_step_res.state, dt_render_s=sub_dt)
+            if k < n_sub - 1:
+                yield last_step_res.state
 
-        # Update 3D drone rig before capturing the new FPV frame at t_end
-        rig.update_from_state(last_step_res.state, dt_render_s=self.policy_dt_s)
+        # The 3D drone rig is up to date: capture the new FPV frame at t_end
         t_end = sim.clock.time_s
         if fpv_sensor is not None and self.video_tx is not None and self.video_rx is not None:
             cam_frame = fpv_sensor.capture(t_end)
@@ -759,6 +791,8 @@ def launch_viewer(
             self._gate_flash_text: str = ""
             self._prev_pos_w = np.zeros(3, dtype=np.float64)
             self._prev_vel_w = np.zeros(3, dtype=np.float64)
+            self._policy_step: Any = None  # policy step in progress, see `_advance_policy_step`
+            self._flight_debt_s: float = 0.0
             self._watch_live: bool = bool(watch_live)
             self._watch_last_check_t: float = time.perf_counter()
             self._watch_flash_until: float = 0.0
@@ -854,6 +888,7 @@ def launch_viewer(
                     drone_root_np=policy_view_rig.root_np,
                     config=cam_cfg,
                     name="rl_eye_fpv",
+                    alone=True,
                 )
                 # Ensure AI FPV camera never sees human debug overlays (e.g. target hover ring)
                 self._rl_fpv_backend.camera_np.node().setCameraMask(BitMask32.bit(1))
@@ -956,6 +991,9 @@ def launch_viewer(
             self.accept("escape", self.userExit)
             self.accept("q", self.userExit)
 
+            gsg = self.win.getGsg()
+            print(f"Graphics card in use: {gsg.getDriverRenderer()} ({gsg.getDriverVendor()})")
+
             self._reset_sim()
             self.taskMgr.add(self._sim_render_task, "air65_sim_render_task")
 
@@ -995,6 +1033,7 @@ def launch_viewer(
             self._rl_pause_until = 0.0
             self._rl_status_banner = None
             self._frozen_impact_state = None
+            self._policy_step = None
 
         def _sync_target_ring_visual(self) -> None:
             if self._target_ring_np is None or self.rl_driver is None:
@@ -1011,6 +1050,8 @@ def launch_viewer(
             self._rl_pause_until = 0.0
             self._rl_status_banner = None
             self._frozen_impact_state = None
+            self._policy_step = None
+            self._flight_debt_s = 0.0
             self._gate_tracker.reset()
             self._gate_flash_until = 0.0
             self._gate_flash_text = ""
@@ -1243,9 +1284,11 @@ def launch_viewer(
             prev_vel = self._prev_vel_w.copy()
             if pilot_mode == "RL-POLICY" and self.rl_driver is not None:
                 if self.rl_driver.uses_ecosystem_links:
-                    action, step_res = self.rl_driver.step_ecosystem(
-                        self.sim, rig=self.rig, fpv_sensor=self._rl_fpv_sensor
-                    )
+                    finished = self._advance_policy_step(wall_dt)
+                    if finished is None:  # still between two policy steps: only show the motion
+                        self._update_view(self.sim.state)
+                        return task.cont
+                    action, step_res = finished
                     self._refresh_pip_overlay()
                 else:
                     action = self.rl_driver.predict(
@@ -1441,6 +1484,39 @@ def launch_viewer(
                 status_note=status_note,
             )
 
+            self._update_view(state)
+
+            self.frame_count += 1
+            if self.max_frames is not None and self.frame_count >= self.max_frames:
+                if self.screenshot_path is not None:
+                    from panda3d.core import Filename
+
+                    self.graphicsEngine.renderFrame()
+                    self.screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+                    self.win.saveScreenshot(Filename.fromOsSpecific(str(self.screenshot_path)))
+                self.userExit()
+                return task.done
+            return task.cont
+
+        def _advance_policy_step(self, wall_dt: float) -> tuple[np.ndarray, Any] | None:
+            """Fly on in 10 ms pieces, in step with the clock; the result once 50 ms are complete."""
+            if self._policy_step is None:
+                self._policy_step = self.rl_driver.ecosystem_steps(
+                    self.sim, rig=self.rig, fpv_sensor=self._rl_fpv_sensor
+                )
+            # A slow computer shows slow motion instead of skipping ahead
+            self._flight_debt_s = min(self._flight_debt_s + wall_dt, 0.05)
+            while offscreen or self._flight_debt_s >= 0.01:
+                self._flight_debt_s -= 0.01
+                try:
+                    next(self._policy_step)
+                except StopIteration as done:
+                    self._policy_step = None
+                    return done.value
+            return None
+
+        def _update_view(self, state: RigidBodyState) -> None:
+            """Move the people camera and the room light along with the drone."""
             mode = self.camera_modes[self.cam_mode_idx]
             p = state.position_w
             if mode == "CHASE":
@@ -1475,18 +1551,6 @@ def launch_viewer(
                 self.room.update(self.camera.getPos(self.render), p)
                 if self._drone_light is not None:
                     self._drone_light.update(self.room.light_at(p))
-
-            self.frame_count += 1
-            if self.max_frames is not None and self.frame_count >= self.max_frames:
-                if self.screenshot_path is not None:
-                    from panda3d.core import Filename
-
-                    self.graphicsEngine.renderFrame()
-                    self.screenshot_path.parent.mkdir(parents=True, exist_ok=True)
-                    self.win.saveScreenshot(Filename.fromOsSpecific(str(self.screenshot_path)))
-                self.userExit()
-                return task.done
-            return task.cont
 
     app = Air65ViewerApp()
     app.run()

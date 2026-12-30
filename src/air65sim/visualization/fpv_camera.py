@@ -46,6 +46,7 @@ class Panda3DFPVCamera:
         drone_root_np: Any,
         config: FPVCameraConfig | None = None,
         name: str = "air65_fpv",
+        alone: bool = False,
     ) -> None:
         from panda3d.core import (
             Camera,
@@ -60,6 +61,7 @@ class Panda3DFPVCamera:
         self.config = config or FPVCameraConfig()
         self._engine = graphics_engine
         self._name = name
+        self._alone = bool(alone)  # render only on `capture`, and nothing else then
 
         fb_props = FrameBufferProperties()
         fb_props.setRgbColor(True)
@@ -97,15 +99,37 @@ class Panda3DFPVCamera:
         # FLU (+X forward, +Y left, +Z up) -> Panda3D cam (+Y forward, +X right, +Z up)
         self.camera_np.setHpr(-90.0, float(self.config.tilt_deg), 0.0)
 
+        self._buffer.setActive(not self._alone)
         dr = self._buffer.makeDisplayRegion()
         dr.setCamera(self.camera_np)
         dr.setClearColorActive(True)
         dr.setClearColor(self.config.sky_color_rgba)
         dr.setClearDepthActive(True)
 
+    def _render_alone(self) -> None:
+        """Draw this small picture only.
+
+        Otherwise the engine would redraw the viewer's window (and wait for the monitor) for
+        every camera frame, and this camera for every window frame.
+        """
+        windows = [self._engine.getWindow(i) for i in range(self._engine.getNumWindows())]
+        others = [w for w in windows if w != self._buffer and w.isActive()]
+        for window in others:
+            window.setActive(False)
+        self._buffer.setActive(True)
+        try:
+            self._engine.renderFrame()
+        finally:
+            self._buffer.setActive(False)
+            for window in others:
+                window.setActive(True)
+
     def capture(self) -> NDArray[np.uint8]:
         """Render the current scene graph into RAM and return `(H, W, 3)` RGB or `(H, W)` GRAY uint8."""
-        self._engine.renderFrame()
+        if self._alone:
+            self._render_alone()
+        else:
+            self._engine.renderFrame()
         rgb = extract_rgb_from_texture(self._texture, self.config.width, self.config.height)
         if self.config.color_order == "GRAY":
             # Standard Rec.601 luminance weights
