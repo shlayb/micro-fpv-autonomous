@@ -152,3 +152,33 @@ def test_baked_light_belongs_to_the_current_gates() -> None:
         assert near.any()
         span = np.ptp(points[near], axis=0)
         assert max(span[0], span[1]) == pytest.approx(gate.outer_size_m, abs=0.06)
+
+
+@pytest.mark.parametrize("course", ["basic_plus", "8_turn"])
+def test_viewer_flies_a_state_estimate_policy_on_every_course(course: str, tmp_path: Path) -> None:
+    """`--maps` together with `--policy`: the policy's filter must get the chosen course."""
+    pytest.importorskip("panda3d.core")
+    import subprocess
+    import sys
+
+    import gymnasium as gym
+    from stable_baselines3 import PPO
+
+    from air65sim.perception.state_observer import STATE_OBS_DIM, STATE_OBS_LIMIT
+    from air65sim.rl.action import build_action_space
+
+    class Spaces(gym.Env):  # an untrained policy with the right input and output is enough
+        observation_space = gym.spaces.Box(
+            -STATE_OBS_LIMIT, STATE_OBS_LIMIT, (STATE_OBS_DIM,), np.float32
+        )
+        action_space = build_action_space()
+
+    policy = tmp_path / "policy.zip"
+    PPO("MlpPolicy", Spaces(), device="cpu").save(policy)
+    command = [
+        sys.executable, "scripts/run_viewer.py", "--offscreen", "--plain-light",
+        "--width", "160", "--height", "90", "--max-frames", "3",
+        "--config", "configs/rl/racing_state.yaml", "--policy", str(policy), "--maps", course,
+    ]  # fmt: skip
+    done = subprocess.run(command, cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0 and "Traceback" not in done.stderr, done.stderr[-2000:]

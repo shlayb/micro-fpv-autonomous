@@ -47,6 +47,7 @@ from air65sim.physics.arena import DEFAULT_ARENA
 from air65sim.physics.obstacles import (
     COURSES,
     GateCollisionChecker,
+    GateObstacleSpec,
     GateProgressTracker,
 )
 from air65sim.physics.quaternion import quat_from_euler_xyz, quat_to_euler_xyz, quat_to_rotation_matrix
@@ -324,7 +325,15 @@ class _RLPolicyDriver:
     def uses_fpv_camera(self) -> bool:
         return self.policy_kind in ("gate_detector_240p", "state_estimate", "visual_ecosystem")
 
-    def attach_state_filter(self, sim: SimulationCore, camera: Any, target_laps: int) -> None:
+    def attach_state_filter(
+        self,
+        sim: SimulationCore,
+        camera: Any,
+        target_laps: int,
+        *,
+        gates: tuple[GateObstacleSpec, ...],
+        landing_pad_w: tuple[float, float, float],
+    ) -> None:
         """Give a `state_estimate` policy the Kalman filter for this drone, camera and course."""
         if self.policy_kind != "state_estimate":
             return
@@ -334,7 +343,7 @@ class _RLPolicyDriver:
         assert sim.motor_bank is not None
         self._state_observer = StateObserver(
             1,
-            CourseMap(self._course_gates, target_laps=target_laps),
+            CourseMap(gates, target_laps=target_laps, landing_pad_w=landing_pad_w),
             camera,
             AirframeModel.from_motor_bank(
                 sim.motor_bank,
@@ -765,6 +774,11 @@ def launch_viewer(
     effective_sim_dt = rl_driver.policy_dt_s if rl_driver is not None else float(sim_dt_per_frame_s)
     course_gates, course_start = COURSES[course]
     demo_init_state = RigidBodyState.zeros(position_w=course_start)
+    landing_pad = (course_start[0], course_start[1], 0.0)
+    if rl_driver is not None and course != "basic_plus":
+        rl_driver.target_pos[:2] = course_start[:2]
+        first_x, first_y = course_gates[0].center_xy
+        rl_driver.target_yaw_rad = math.atan2(first_y - course_start[1], first_x - course_start[0])
 
     class Air65ViewerApp(ShowBase):
         def __init__(self) -> None:
@@ -789,10 +803,9 @@ def launch_viewer(
             self._rl_pause_until: float = 0.0
             self._rl_status_banner: str | None = None
             self._rl_has_lifted_off: bool = True
-            self._course_gates = course_gates
             self._gate_collider = GateCollisionChecker(course_gates)
             self._gate_tracker = GateProgressTracker(
-                course_gates, loop=True, target_laps=target_laps
+                course_gates, loop=True, target_laps=target_laps, landing_pad_w=landing_pad
             )
             self._gate_flash_until: float = 0.0
             self._gate_flash_text: str = ""
@@ -888,7 +901,9 @@ def launch_viewer(
                     tilt_deg=(camera_tilt_override_deg if camera_tilt_override_deg is not None else 15.0),
                     color_order="RGB",
                 )
-                self.rl_driver.attach_state_filter(self.sim, cam_cfg, target_laps)
+                self.rl_driver.attach_state_filter(
+                    self.sim, cam_cfg, target_laps, gates=course_gates, landing_pad_w=landing_pad
+                )
                 self._rl_fpv_backend = Panda3DFPVCamera(
                     graphics_engine=self.graphicsEngine,
                     graphics_pipe=self.pipe,
@@ -1352,7 +1367,10 @@ def launch_viewer(
                 )
                 if landed_safely:
                     pad_err = float(
-                        math.hypot(step_res.state.position_w[0], step_res.state.position_w[1])
+                        math.hypot(
+                            step_res.state.position_w[0] - landing_pad[0],
+                            step_res.state.position_w[1] - landing_pad[1],
+                        )
                     )
                     self._apply_gate_impact_stop(
                         (
