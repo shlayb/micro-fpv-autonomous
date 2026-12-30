@@ -37,3 +37,6 @@ assets/generated/*
 .idea/
 .DS_Store
 Thumbs.db
+
+# USB remote calibration of this computer (written by the viewer)
+configs/usb_remote.local.yaml

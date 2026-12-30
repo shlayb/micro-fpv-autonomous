@@ -204,6 +204,7 @@ class EngineeringCockpitHUD:
         on_toggle_mode: Callable[[], None] | None = None,
         on_reset: Callable[[], None] | None = None,
         on_quit: Callable[[], None] | None = None,
+        on_usb_remote: Callable[[], None] | None = None,
     ) -> None:
         from direct.gui.DirectGui import DGG, DirectButton, DirectFrame
         from direct.gui.OnscreenText import OnscreenText
@@ -648,21 +649,22 @@ class EngineeringCockpitHUD:
         )
         _make_hline(self._br_card, -1.005, -0.075, 0.270)
 
-        # 4 mathematically symmetric tactile buttons inside [-1.005, -0.075]
-        btn_half_w = 0.108
+        # 5 mathematically symmetric tactile buttons inside [-1.005, -0.075]
+        btn_half_w = 0.087
         btn_half_h = 0.031
         btn_z = 0.210
         btn_specs = [
-            ("[C] CAM", -0.897, on_cycle_camera),
-            ("[SPC] PILOT", -0.659, on_toggle_mode),
-            ("[R] RESET", -0.421, on_reset),
-            ("[Q] QUIT", -0.183, on_quit),
+            ("[C] CAM", -0.918, on_cycle_camera),
+            ("[SPC] PILOT", -0.729, on_toggle_mode),
+            ("[U] REMOTE", -0.540, on_usb_remote),
+            ("[R] RESET", -0.351, on_reset),
+            ("[Q] QUIT", -0.162, on_quit),
         ]
         for label, bx, cb in btn_specs:
             btn = DirectButton(
                 parent=self._br_card,
                 text=label,
-                text_scale=0.025,
+                text_scale=0.021,
                 text_fg=_C_WHITE,
                 text_font=self._font_bold,
                 text_pos=(0.0, -0.008),
@@ -748,6 +750,11 @@ class EngineeringCockpitHUD:
             font=self._font_mono_bold,
         )
         self._fpv_overlay.hide()
+
+    @property
+    def fonts(self) -> tuple[Any, Any]:
+        """(plain, bold) UI fonts; other windows must share them, a font can be set up only once."""
+        return self._font_ui, self._font_bold
 
     def set_visible(self, visible: bool) -> None:
         self._visible = bool(visible)

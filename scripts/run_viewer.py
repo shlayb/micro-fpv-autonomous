@@ -12,11 +12,12 @@ Supports live playback of trained Stable-Baselines3 PPO policies via `--policy`:
 
 Controls:
   [C]          Cycle camera: CHASE -> FPV_ONBOARD (115 deg + Horizon) -> GROUND_SPOTTER
-  [Space]      Cycle Pilot: RL-POLICY (if loaded) / AUTO-DEMO <-> MANUAL Keyboard Control
+  [Space]      Cycle Pilot: RL-POLICY (if loaded) / AUTO-DEMO / MANUAL Keyboard / USB REMOTE
   [W / S]      Manual Throttle Up / Down
   [A / D]      Manual Yaw Left / Right
   [Up / Down]  Manual Pitch Forward / Back
   [Left/Right] Manual Roll Left / Right
+  [U]          USB remote (RC transmitter) settings and calibration
   [+ / -]      Zoom Chase camera In / Out (or Mouse Scroll)
   [H]          Toggle Cockpit HUD visibility
   [R]          Reset flight & battery
@@ -42,6 +43,7 @@ _SRC_DIR = _PROJECT_ROOT / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
+from air65sim.communication.rc import action_box_to_quantized_rc_us, rc_pulses_to_fc_command
 from air65sim.core import RigidBodyState, SimulationCore
 from air65sim.physics.arena import DEFAULT_ARENA
 from air65sim.physics.obstacles import DEFAULT_ARENA_GATES, GateCollisionChecker, GateProgressTracker
@@ -55,6 +57,11 @@ from air65sim.visualization.cad_air65 import (
 from air65sim.visualization.hud import EngineeringCockpitHUD
 from air65sim.visualization.procedural_air65 import _build_cylinder_geom
 from air65sim.visualization.scene import build_engineering_arena
+from air65sim.visualization.usb_remote_panel import UsbRemote, UsbRemotePanel
+
+_USB_REMOTE_SETTINGS = _PROJECT_ROOT / "configs" / "usb_remote.local.yaml"
+#: A frame never simulates more than this, so a slow computer shows slow motion.
+_MAX_USB_FRAME_S = 0.04
 
 
 def _auto_demo_pilot_action(state: RigidBodyState, hover_throttle_unit: float) -> np.ndarray:
@@ -681,6 +688,7 @@ def launch_viewer(
     camera_tilt_override_deg: float | None = None,
     spawn_area_m: tuple[float, float, float, float] | None = None,
     realistic: bool = True,
+    usb_remote: bool = False,
 ) -> int:
     """Launch the interactive Panda3D Engineering Cockpit window."""
     ckpt_watch_dir = _PROJECT_ROOT / "experiments" / "checkpoints"
@@ -931,11 +939,12 @@ def launch_viewer(
 
             # Pilot modes
             self.pilot_modes = (
-                ("RL-POLICY", "MANUAL PILOT", "AUTO-DEMO")
+                ("RL-POLICY", "MANUAL PILOT", "USB REMOTE", "AUTO-DEMO")
                 if self.rl_driver is not None
-                else ("AUTO-DEMO", "MANUAL PILOT")
+                else ("AUTO-DEMO", "MANUAL PILOT", "USB REMOTE")
             )
-            self.pilot_mode_idx = 0
+            self.pilot_mode_idx = self.pilot_modes.index("USB REMOTE") if usb_remote else 0
+            self.usb = UsbRemote(self.devices, _USB_REMOTE_SETTINGS)
 
             # Modern aerospace cockpit HUD with live Mode-2 RC gimbals & clickable pills
             self.hud = EngineeringCockpitHUD(
@@ -949,7 +958,10 @@ def launch_viewer(
                 on_toggle_mode=self._toggle_mode,
                 on_reset=self._reset_sim,
                 on_quit=self.userExit,
+                on_usb_remote=lambda: self.usb_panel.toggle(),
             )
+            plain, bold = self.hud.fonts
+            self.usb_panel = UsbRemotePanel(self, self.usb, plain=plain, bold=bold)
             self._apply_camera_mode()
 
             # Control state
@@ -988,13 +1000,18 @@ def launch_viewer(
             self.accept("-", self._zoom_out)
             self.accept("wheel_up", self._zoom_in)
             self.accept("wheel_down", self._zoom_out)
-            self.accept("escape", self.userExit)
+            self.accept("u", self.usb_panel.toggle)
+            self.accept("enter", self.usb_panel.next_step)
+            self.accept("escape", self._escape)
             self.accept("q", self.userExit)
 
             gsg = self.win.getGsg()
             print(f"Graphics card in use: {gsg.getDriverRenderer()} ({gsg.getDriverVendor()})")
 
             self._reset_sim()
+            self.usb.poll()
+            if usb_remote and not self.usb.settings.calibrated:
+                self.usb_panel.open()
             self.taskMgr.add(self._sim_render_task, "air65_sim_render_task")
 
         @property
@@ -1028,8 +1045,26 @@ def launch_viewer(
                 self.camLens.setFov(62.0)
                 self.camLens.setNearFar(0.02, 100.0)
 
+        def userExit(self) -> None:
+            if self.usb_panel.is_open:
+                self.usb_panel.close()  # saves the settings
+            super().userExit()
+
+        def _escape(self) -> None:
+            if self.usb_panel.is_open:
+                self.usb_panel.close()
+            else:
+                self.userExit()
+
         def _toggle_mode(self) -> None:
+            before = self.current_pilot_mode
             self.pilot_mode_idx = (self.pilot_mode_idx + 1) % len(self.pilot_modes)
+            if "USB REMOTE" in (before, self.current_pilot_mode):
+                self._reset_sim()  # the USB remote starts on the floor, the others in the air
+                if self.current_pilot_mode == "USB REMOTE":
+                    self.usb.pilot.disarm()
+                    if not self.usb.settings.calibrated:
+                        self.usb_panel.open()
             self._rl_pause_until = 0.0
             self._rl_status_banner = None
             self._frozen_impact_state = None
@@ -1129,6 +1164,22 @@ def launch_viewer(
                 self._cam_pos_smooth = np.array(
                     [float(pos[0]) - self.chase_dist, float(pos[1]) - 0.18, float(pos[2]) + self.chase_height],
                     dtype=np.float64,
+                )
+            elif self.current_pilot_mode == "USB REMOTE":
+                # On the launch pad with the motors off, facing the first gate like the policies
+                self.usb.pilot.disarm(need_switch=False)
+                init_st = RigidBodyState.zeros(
+                    position_w=(0.0, 0.0, 0.0),
+                    quaternion_wb=quat_from_euler_xyz(0.0, 0.0, math.pi / 2.0),
+                )
+                self._rl_last_sensor = self.sim.reset(initial_state=init_st, seed=ep_seed)
+                if self.sim.motor_bank is not None:
+                    self.sim.motor_bank.reset((0.0, 0.0, 0.0, 0.0))
+                self._last_ctrl_out = None
+                self._prev_pos_w = self.sim.state.position_w.copy()
+                self._prev_vel_w = self.sim.state.velocity_w.copy()
+                self._cam_pos_smooth = np.array(
+                    [0.0, -self.chase_dist, self.chase_height], dtype=np.float64
                 )
             else:
                 self._rl_last_sensor = self.sim.reset(initial_state=demo_init_state, seed=42)
@@ -1237,8 +1288,13 @@ def launch_viewer(
             self._last_wall_t = now
             self._fps_ema = 0.85 * self._fps_ema + 0.15 * min(120.0, 1.0 / wall_dt)
 
+            self.usb.poll()
+            self.usb_panel.update()
+
             pilot_mode = self.current_pilot_mode
             status_note: str | None = None
+            armed = True
+            frame_dt = self.sim_dt
 
             # Live hot-reload polling when --watch is active (zero slowdown on training terminal!)
             if (
@@ -1431,12 +1487,37 @@ def launch_viewer(
                             f"{pilot_mode}  |  GATES {self._gate_tracker.gates_passed}/{len(self._gate_tracker.gates)}"
                         )
             else:
-                action = self._manual_action()
-                step_res = self.sim.step_action(action, duration_s=self.sim_dt, armed=True)
+                if pilot_mode == "USB REMOTE":
+                    remote = self.usb.read()
+                    if remote.reset_pressed:
+                        self._reset_sim()
+                        return task.cont
+                    if self.usb_panel.is_open:
+                        self.usb.pilot.disarm(need_switch=False)
+                    armed = remote.armed and not self.usb_panel.is_open
+                    action = remote.action
+                    # A pilot's hands need real time, whatever the frame rate is
+                    frame_dt = self.sim_dt if offscreen else min(wall_dt, _MAX_USB_FRAME_S)
+                    step_res = self.sim.step_rc_command(
+                        rc_pulses_to_fc_command(action_box_to_quantized_rc_us(action)),
+                        duration_s=frame_dt,
+                        armed=armed,
+                        failsafe_active=remote.failsafe,
+                    )
+                    status_note = remote.note
+                else:
+                    action = self._manual_action()
+                    step_res = self.sim.step_action(action, duration_s=self.sim_dt, armed=True)
                 self._rl_last_sensor = step_res.sensor_observation
                 self._prev_pos_w = step_res.state.position_w.copy()
                 hit = self._gate_collider.check_segment(prev_pos, step_res.state.position_w)
-                if hit.collided:
+                if pilot_mode == "USB REMOTE" and not DEFAULT_ARENA.contains(
+                    step_res.state.position_w
+                ):
+                    self._rl_status_banner = "CRASH (wall, net or pipes) — resetting..."
+                    status_note = self._rl_status_banner
+                    self._rl_pause_until = now + 1.0
+                elif hit.collided:
                     self._apply_gate_impact_stop(hit.impact_position_w)
                     self._rl_status_banner = (
                         f"CRASH (gate_collision: {hit.gate_name}/{hit.part_name}) — resetting..."
@@ -1453,7 +1534,7 @@ def launch_viewer(
                         self._gate_flash_until = now + 2.5
                     if now < self._gate_flash_until and self._gate_flash_text:
                         status_note = self._gate_flash_text
-                    elif self._gate_tracker.gates_passed > 0:
+                    elif self._gate_tracker.gates_passed > 0 and armed:
                         status_note = (
                             f"{pilot_mode}  |  GATES {self._gate_tracker.gates_passed}/{len(self._gate_tracker.gates)}"
                         )
@@ -1464,7 +1545,7 @@ def launch_viewer(
             if self._frozen_impact_state is None and not (
                 pilot_mode == "RL-POLICY" and self.rl_driver is not None and self.rl_driver.uses_ecosystem_links
             ):
-                self.rig.update_from_state(state, dt_render_s=self.sim_dt)
+                self.rig.update_from_state(state, dt_render_s=frame_dt)
             pressed = [self._key_labels[k] for k, v in self.keys.items() if v]
             hud_pilot = (
                 self.rl_driver.hud_label
@@ -1477,7 +1558,7 @@ def launch_viewer(
                 action_box=action,
                 ctrl_out=step_res.controller_output,
                 auto_mode=(pilot_mode == "AUTO-DEMO"),
-                armed=True,
+                armed=armed,
                 fps=self._fps_ema,
                 active_keys=pressed,
                 pilot_label=hud_pilot,
@@ -1636,6 +1717,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Show the simple scene that the AI camera sees instead of the ray-traced room.",
     )
+    parser.add_argument(
+        "--usb-remote",
+        action="store_true",
+        help=(
+            "Start in USB REMOTE mode: fly with an RC transmitter plugged in as USB Joystick (HID). "
+            "Press U in the viewer for calibration and settings."
+        ),
+    )
     parser.add_argument("--max-frames", type=int, default=None)
     parser.add_argument("--screenshot", type=Path, default=None)
     parser.add_argument("--offscreen", action="store_true")
@@ -1712,6 +1801,7 @@ def main(argv: list[str] | None = None) -> int:
         fpv_hfov_deg=fpv_hfov_deg,
         camera_tilt_override_deg=camera_tilt_override_deg,
         spawn_area_m=args.spawn_area,
+        usb_remote=args.usb_remote,
     )
 
 

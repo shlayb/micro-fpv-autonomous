@@ -22,6 +22,13 @@ from air65sim.communication.rc.transmitter import (
     VirtualRCTransmitter,
     VirtualRCTransmitterConfig,
 )
+from air65sim.communication.rc.usb_remote import (
+    CalibrationWizard,
+    RemoteInput,
+    RemoteSettings,
+    RemoteSettingsFile,
+    UsbRemotePilot,
+)
 from air65sim.communication.rc.virtual_link import (
     VirtualRCFrame,
     VirtualRCLink,
@@ -29,12 +36,17 @@ from air65sim.communication.rc.virtual_link import (
 )
 
 __all__ = [
+    "CalibrationWizard",
     "FailsafeStatus",
     "RCChannelMappingConfig",
     "RCFailsafeAction",
     "RCFailsafeConfig",
     "RCFailsafeMonitor",
     "RCReceiverOutput",
+    "RemoteInput",
+    "RemoteSettings",
+    "RemoteSettingsFile",
+    "UsbRemotePilot",
     "VirtualRCFrame",
     "VirtualRCLink",
     "VirtualRCLinkConfig",

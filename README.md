@@ -48,6 +48,26 @@ python scripts/run_viewer.py --airframe procedural
 - **Update it:** ask Claude for the design's mesh export (JSON) in the chat that made it, then run
   `python scripts/import_cad_airframe.py whoop.json`.
 
+## Fly with your own RC transmitter over USB
+
+Plug the radio in with a data cable, choose **USB Joystick (HID)** on it, then:
+
+```bash
+python scripts/run_viewer.py --usb-remote --camera FPV_ONBOARD
+```
+
+The first time, the settings window opens by itself; later press **U**. Click CALIBRATE STICKS and
+follow the seven steps: the viewer finds out which channel is which, so any stick mode and channel
+order works.
+
+- **Settings:** reverse per stick, deadband, expo, rate (share of the drone's full turn rate), an arm
+  switch and a reset switch. They apply only to flying by USB remote, never to policies.
+- **Arming:** throttle down, then turn the arm switch from off to on. Without an arm switch the drone
+  arms as soon as the throttle is down. After a crash, only the throttle has to come down again.
+- **Motors off:** while the settings window is open, and at once if the USB cable comes out.
+- **Several radios:** each keeps its own settings, in `configs/usb_remote.local.yaml` (not in Git).
+- **Other pilots:** Space switches between the USB remote, the keyboard, the demo and the policy.
+
 ## The flying room
 
 The simulator flies in a copy of the real room: 7 m x 4.5 m, with the black office wall, the rolling
