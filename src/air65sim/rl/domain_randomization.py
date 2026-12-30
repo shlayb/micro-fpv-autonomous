@@ -24,7 +24,6 @@ from typing import Any, Literal
 import numpy as np
 import yaml
 
-from air65sim.communication.common import LinkImpairmentConfig
 from air65sim.communication.ecosystem import VirtualFPVEcosystem
 from air65sim.communication.video import AnalogFPVEffectsConfig
 from air65sim.core.simulator import SimulationCore
@@ -431,38 +430,32 @@ class DomainRandomizer:
         ecosystem.update_gate_poses(sample.gates)
 
         if self.config.enabled:
-            ecosystem.mavlink_link.config = replace(
-                ecosystem.mavlink_link.config,
-                impairment=LinkImpairmentConfig(
-                    latency_ms=sample.mavlink_latency_ms,
-                    seed=ecosystem.config.mavlink_impairment.seed,
-                ),
+            # Only the sampled fields change: configured jitter, loss, queue limits and seeds stay.
+            base = ecosystem.config
+            ecosystem.mavlink_link.apply_impairment(
+                replace(base.mavlink_impairment, latency_ms=sample.mavlink_latency_ms)
             )
-            ecosystem.rc_link.config = replace(
-                ecosystem.rc_link.config,
-                impairment=LinkImpairmentConfig(
-                    latency_ms=sample.rc_latency_ms,
-                    max_queue_size=ecosystem.config.rc_impairment.max_queue_size,
-                    seed=ecosystem.config.rc_impairment.seed,
-                ),
+            ecosystem.rc_link.apply_impairment(
+                replace(base.rc_impairment, latency_ms=sample.rc_latency_ms)
             )
             if ecosystem.video_link is not None:
+                ecosystem.video_link.apply_impairment(
+                    replace(base.video_impairment, latency_ms=sample.video_latency_ms)
+                )
                 use_analog = (sample.analog_noise_level > 1e-4) or (
                     sample.analog_brightness_variation > 1e-4
                 )
-                ecosystem.video_link.config = replace(
-                    ecosystem.video_link.config,
-                    impairment=LinkImpairmentConfig(
-                        latency_ms=sample.video_latency_ms,
-                        max_queue_size=ecosystem.config.video_impairment.max_queue_size,
-                        drop_old_on_full=True,
-                        seed=ecosystem.config.video_impairment.seed,
-                    ),
-                    analog_effects=AnalogFPVEffectsConfig(
+                base_fx = base.video_analog_effects
+                if not base_fx.enabled:
+                    base_fx = AnalogFPVEffectsConfig(
                         enabled=use_analog,
+                        scanline_strength=0.08 if use_analog else 0.0,
+                        seed=base_fx.seed,
+                    )
+                ecosystem.video_link.apply_analog_effects(
+                    replace(
+                        base_fx,
                         noise_level=sample.analog_noise_level,
                         brightness_variation=sample.analog_brightness_variation,
-                        scanline_strength=0.08 if use_analog else 0.0,
-                        seed=ecosystem.config.video_analog_effects.seed,
-                    ),
+                    )
                 )

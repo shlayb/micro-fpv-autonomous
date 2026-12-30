@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -104,22 +103,34 @@ def test_racing_drone_and_rewards_are_identical(name: str):
 
 
 def test_domain_randomization_is_identical():
-    ranges = DomainRandomizationConfig(enabled=True)
-    # The scalar environment samples link latency and video noise but never applies them.
-    off = {
-        name: replace(getattr(ranges, name), low=0.0, high=0.0)
-        for name in (
-            "analog_noise_level",
-            "analog_brightness_variation",
-            "rc_latency_ms",
-            "mavlink_latency_ms",
-            "video_latency_ms",
-        )
-    }
-    config = VirtualEcosystemEnvConfig(domain_randomization=replace(ranges, **off))
+    config = VirtualEcosystemEnvConfig(domain_randomization=DomainRandomizationConfig(enabled=True))
     obs_err, reward_err, _ = fly_side_by_side(config, 7, wobble=0.05, steps=80)
     assert reward_err.max() < 1e-4
     assert obs_err[:, 18:].max() < 1e-4
+    # The video noise itself is random in both, but it rarely moves a gate corner.
+    assert np.mean(obs_err[:, :18].max(axis=1) < 0.05) > 0.85
+
+
+@pytest.mark.parametrize("configured", [False, True])
+def test_randomized_analog_effects_are_identical(configured: bool):
+    config = VirtualEcosystemEnvConfig(
+        analog_effects_enabled=configured,
+        analog_scanline_strength=0.12 if configured else 0.0,
+        domain_randomization=DomainRandomizationConfig(enabled=True),
+    )
+    scalar = VirtualEcosystemGymEnv(project_root=ROOT, config=config)
+    batch = WarpGateRaceVecEnv(1, config, project_root=ROOT, seed=7)
+    try:
+        scalar.reset(seed=7)
+        batch.reset()
+        effects = scalar.ecosystem.video_link._effects.config
+        assert effects.scanline_strength == (0.12 if configured else 0.08)
+        assert batch._noise_std[0] == pytest.approx(50.0 * effects.noise_level)
+        assert batch._brightness[0] == pytest.approx(40.0 * effects.brightness_variation)
+        assert batch._scanline_gain[0] == pytest.approx(1.0 - 0.35 * effects.scanline_strength)
+    finally:
+        scalar.close()
+        batch.close()
 
 
 def test_randomized_latency_delays_the_first_observation():
