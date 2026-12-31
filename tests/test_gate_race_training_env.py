@@ -86,7 +86,8 @@ def test_observation_history_holds_the_latest_vectors_newest_first() -> None:
         frames += [env.step(np.array([0.0, 0.1, 0.0, 0.3 * i], dtype=np.float32))[0] for i in range(4)]
         return env, frames
 
-    _, single = rollout(1)
+    first, single = rollout(1)
+    first.close()
     env, stacked = rollout(3)
     dim = GATE_DETECTOR_OBS_DIM
     assert env.observation_space.shape == (3 * dim,)
@@ -95,6 +96,7 @@ def test_observation_history_holds_the_latest_vectors_newest_first() -> None:
     np.testing.assert_array_equal(stacked[4], np.concatenate([single[4], single[3], single[2]]))
     # A new episode must not see the previous flight.
     np.testing.assert_array_equal(env.reset(seed=3)[0], stacked[0])
+    env.close()
 
 
 def test_observation_history_is_rejected_for_other_inputs() -> None:
